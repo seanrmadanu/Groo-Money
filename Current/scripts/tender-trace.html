@@ -1,0 +1,197 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; connect-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'">
+<title>Tender Trace</title>
+<style>
+  :root { color-scheme: light; font-family: -apple-system, BlinkMacSystemFont, sans-serif; color: #1d332d; background: #f1f2eb; }
+  * { box-sizing: border-box; }
+  body { margin: 0; }
+  header { background: #173c32; color: #f3f4e9; padding: 28px max(22px, calc((100vw - 1280px) / 2)); }
+  h1 { margin: 0 0 8px; font: 500 40px Georgia, serif; letter-spacing: -.035em; }
+  header p { color: #d8e4dc; margin: 0; font-size: 14px; }
+  #stream-state { display: inline-block; margin: 0 0 7px; color: #c5e6d4; font-size: 13px; }
+  #stream-state[hidden] { display: none; }
+  main { max-width: 1324px; margin: auto; padding: 22px; }
+  section { background: #fcfcf8; border: 1px solid #d9dfd4; border-radius: 14px; margin-bottom: 16px; }
+  h2 { font-size: 17px; margin: 0; }
+  .stats { display: grid; grid-template-columns: repeat(4, 1fr); }
+  .stat { padding: 16px 20px; border-right: 1px solid #e1e6dd; }
+  .stat:last-child { border-right: 0; }
+  .stat strong { display: block; font-size: 25px; font-variant-numeric: tabular-nums; margin-top: 3px; }
+  .muted { color: #51645c; font-size: 13px; }
+  .section-top { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; padding: 16px 20px; }
+  .controls { display: grid; grid-template-columns: minmax(190px, 1fr) repeat(3, minmax(110px, 150px)); gap: 10px; padding: 0 20px 16px; }
+  label { display: grid; gap: 5px; font-size: 12px; color: #40534b; font-weight: 600; }
+  input, select, button { font: inherit; background: #fff; color: #1d332d; border: 1px solid #bccabf; border-radius: 7px; padding: 8px; }
+  :focus-visible { outline: 2px solid #26775e; outline-offset: 2px; }
+  button { cursor: pointer; }
+  .table-wrap { overflow: auto; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th, td { border-top: 1px solid #e1e6dd; padding: 9px 14px; text-align: left; white-space: nowrap; }
+  th:first-child, td:first-child { padding-left: 20px; }
+  th { font-size: 12px; color: #40534b; background: #f2f5ee; }
+  tbody tr:hover { background: #eef3ec; }
+  td { font-variant-numeric: tabular-nums; }
+  td.operation, td.source { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
+  .bad { color: #a02c22; font-weight: 650; }
+  .warn { color: #805209; font-weight: 650; }
+  .foot { padding: 13px 20px; display: flex; justify-content: space-between; align-items: center; }
+  @media (max-width: 680px) { main { padding: 12px; } .stats, .controls { grid-template-columns: repeat(2, 1fr); } }
+</style>
+</head>
+<body>
+<header><h1>Tender Trace</h1><span id="stream-state" role="status" hidden></span><p id="capture"></p></header>
+<main>
+  <section class="stats" aria-label="Capture summary">
+    <div class="stat"><span class="muted" id="event-label">Events</span><strong id="events"></strong></div>
+    <div class="stat"><span class="muted">Failures</span><strong id="failures"></strong></div>
+    <div class="stat"><span class="muted">Main loop delays</span><strong id="stalls"></strong></div>
+    <div class="stat"><span class="muted">App launches</span><strong id="launches"></strong></div>
+  </section>
+  <section aria-labelledby="performance-title">
+    <div class="section-top"><h2 id="performance-title">Operation timings</h2><span class="muted">Completed spans · slowest 95th percentile first</span></div>
+    <div class="table-wrap"><table>
+      <thead><tr><th scope="col">Operation</th><th scope="col">Runs</th><th scope="col">Failures</th><th scope="col">Median</th><th scope="col">95th percentile</th><th scope="col">Max</th></tr></thead>
+      <tbody id="timings"></tbody>
+    </table></div>
+  </section>
+  <section aria-labelledby="timeline-title">
+    <div class="section-top"><h2 id="timeline-title">Timeline</h2><span class="muted" id="ignored"></span></div>
+    <div class="controls">
+      <label>Search<input id="search" type="search" placeholder="Operation, source, code, or span ID"></label>
+      <label>Area<select id="area"><option value="">All areas</option></select></label>
+      <label>Outcome<select id="outcome"><option value="">All outcomes</option><option value="problem">Problems</option></select></label>
+      <label>Order<select id="order"><option value="asc">Oldest first</option><option value="desc">Newest first</option><option value="slow">Slowest first</option></select></label>
+    </div>
+    <div class="table-wrap"><table>
+      <thead><tr><th scope="col">Local time</th><th scope="col">Operation</th><th scope="col">Phase</th><th scope="col">Outcome</th><th scope="col">Duration</th><th scope="col">Code</th><th scope="col">Source</th><th scope="col">Span ID</th></tr></thead>
+      <tbody id="timeline"></tbody>
+    </table></div>
+    <div class="foot"><span class="muted" id="count" aria-live="polite"></span><button id="more" type="button">Show more</button></div>
+  </section>
+</main>
+<script type="application/json" id="trace-data">__TENDER_TRACE_DATA__</script>
+<script>
+const byID = id => document.getElementById(id);
+const {events, ignored, live, windowSize} = JSON.parse(byID('trace-data').textContent);
+const problem = event => ['failed', 'offline', 'conflict', 'rejected'].includes(event.outcome);
+const duration = ms => Number.isFinite(ms) ? `${ms.toFixed(ms < 10 ? 2 : 1)} ms` : '—';
+const localTime = time => new Date(time).toLocaleTimeString(undefined, {hour: 'numeric', minute: '2-digit', second: '2-digit', fractionalSecondDigits: 3});
+const areaOf = event => event.operation.split('.')[0];
+const percentile = (values, p) => values[Math.ceil(p * values.length) - 1];
+const count = n => n.toLocaleString();
+const limitStep = 250;
+let limit = limitStep;
+const areas = new Set(), outcomes = new Set();
+
+function row(values) {
+  const tr = document.createElement('tr');
+  for (const [value, style] of values) {
+    const td = document.createElement('td');
+    td.textContent = value ?? '—';
+    if (style) td.className = style;
+    tr.append(td);
+  }
+  return tr;
+}
+
+byID('ignored').textContent = ignored ? `${count(ignored)} incomplete entries skipped` : '';
+
+function renderSummary() {
+  const first = events[0], last = events.at(-1);
+  byID('capture').textContent = first ? `${new Date(first.timestampMs).toLocaleString()} through ${new Date(last.timestampMs).toLocaleString()}` : 'Waiting for app events.';
+  byID('events').textContent = count(events.length);
+  byID('failures').textContent = count(events.filter(problem).length);
+  byID('stalls').textContent = count(events.filter(event => event.operation === 'performance.main_loop_delay').length);
+  byID('launches').textContent = count(new Set(events.map(event => event.launchID).filter(Boolean)).size);
+
+  const groups = new Map();
+  for (const event of events) {
+    const area = areaOf(event);
+    if (!areas.has(area)) { areas.add(area); byID('area').add(new Option(area, area)); }
+    if (event.outcome && !outcomes.has(event.outcome)) {
+      outcomes.add(event.outcome);
+      byID('outcome').add(new Option(event.outcome, event.outcome));
+    }
+    if (event.phase !== 'end' || !Number.isFinite(event.durationMs) || event.operation === 'ui.touch') continue;
+    if (!groups.has(event.operation)) groups.set(event.operation, []);
+    groups.get(event.operation).push(event);
+  }
+  const timings = [...groups].map(([operation, runs]) => {
+    const values = runs.map(run => run.durationMs).sort((a, b) => a - b);
+    return {operation, runs: runs.length, failures: runs.filter(problem).length,
+      median: percentile(values, .5), p95: percentile(values, .95), max: values.at(-1)};
+  }).sort((a, b) => b.p95 - a.p95);
+  const timingRows = timings.map(item => row([
+    [item.operation, 'operation'], [count(item.runs)], [count(item.failures), item.failures ? 'bad' : ''],
+    [duration(item.median)], [duration(item.p95)], [duration(item.max)]
+  ]));
+  byID('timings').replaceChildren(...(timingRows.length ? timingRows : [row([['No completed operation spans yet.']])]));
+}
+
+function render() {
+  const query = byID('search').value.trim().toLowerCase();
+  const area = byID('area').value, outcome = byID('outcome').value, order = byID('order').value;
+  const filtered = events.filter(event => {
+    if (area && area !== areaOf(event)) return false;
+    if (outcome && (outcome === 'problem' ? !problem(event) : outcome !== event.outcome)) return false;
+    return !query || Object.values(event).join(' ').toLowerCase().includes(query);
+  });
+  if (order === 'desc') filtered.reverse();
+  if (order === 'slow') filtered.sort((a, b) => (b.durationMs ?? -1) - (a.durationMs ?? -1));
+  byID('timeline').replaceChildren(...filtered.slice(0, limit).map(event => row([
+    [localTime(event.timestampMs)], [event.operation, 'operation'], [event.phase],
+    [event.outcome, problem(event) ? (event.outcome === 'failed' ? 'bad' : 'warn') : ''],
+    [duration(event.durationMs)], [event.httpStatus ?? event.networkError],
+    [event.source ? `${event.source}:${event.line ?? ''}` : null, 'source'], [event.spanID, 'source']
+  ])));
+  byID('count').textContent = `${count(Math.min(filtered.length, limit))} of ${count(filtered.length)} matching events`;
+  byID('more').hidden = filtered.length <= limit;
+}
+for (const id of ['search', 'area', 'outcome', 'order']) byID(id).addEventListener('input', () => { limit = limitStep; render(); });
+byID('more').addEventListener('click', () => { limit += limitStep; render(); });
+if (live) {
+  const state = byID('stream-state');
+  state.hidden = false;
+  state.textContent = 'Connecting to the Mac capture…';
+  byID('event-label').textContent = 'Recent events';
+  byID('order').value = 'desc';
+  const feed = new EventSource('/events');
+  let updatePending = false, total = 0, captureStatus = 'waiting';
+  const statusText = () => {
+    if (captureStatus === 'live') return `Live · ${count(total)} events recorded`;
+    if (captureStatus === 'watching') return 'Watching for Tender · new events appear when you use the app';
+    if (captureStatus === 'unavailable') return 'Waiting for the device trace · reconnect your device or open Tender';
+    return 'Dashboard ready · open Tender’s Debug build to begin';
+  };
+  feed.onopen = () => {
+    state.textContent = statusText();
+  };
+  feed.addEventListener('capture-status', message => {
+    captureStatus = JSON.parse(message.data);
+    state.textContent = statusText();
+  });
+  feed.onmessage = message => {
+    events.push(JSON.parse(message.data));
+    if (events.length > windowSize) events.splice(0, events.length - windowSize);
+    total = Number(message.lastEventId);
+    state.textContent = statusText();
+    if (!updatePending) {
+      updatePending = true;
+      setTimeout(() => { updatePending = false; renderSummary(); render(); }, 100);
+    }
+  };
+  feed.addEventListener('finished', () => {
+    feed.close();
+    state.textContent = 'Dashboard capture stopped';
+  });
+  feed.onerror = () => { state.textContent = 'Reconnecting to the Mac dashboard…'; };
+}
+renderSummary();
+render();
+</script>
+</body>
+</html>

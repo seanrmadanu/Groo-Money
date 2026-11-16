@@ -43,7 +43,14 @@ struct AIConnectionsClient {
         let config = URLSessionConfiguration.ephemeral; config.urlCache = nil; config.httpCookieStorage = nil
         let session = URLSession(configuration: config, delegate: NoAIRedirects(), delegateQueue: nil)
         defer { session.invalidateAndCancel() }
-        let (data, response) = try await session.data(for: request)
+        let (data, response): (Data, URLResponse)
+        if authenticated, let auth, let accountScope {
+            (data, response) = try await TenderAccountRequest.send(request, using: { try await TenderTrace.data(for: $0, in: session, operation: .cloudHTTP) }, renew: { rejected in
+                try await auth.bankConfiguration(expectedScope: accountScope, replacing: rejected).token
+            })
+        } else {
+            (data, response) = try await TenderTrace.data(for: request, in: session, operation: .cloudHTTP)
+        }
         guard !authenticated || auth?.storageKey == accountScope else { throw BankError.message("Sign-in changed. Reopen AI Connections.") }
         guard data.count < 10_000_000, let http = response as? HTTPURLResponse else { throw BankError.message("Unexpected cloud response.") }
         guard (200..<300).contains(http.statusCode) else {
@@ -59,12 +66,17 @@ struct AIConnectionsClient {
 enum AIConnectionsFixture {
     private struct Upload: Decodable { var ledger: Ledger; var expectedRevision: Int }
     static var snapshot = CloudLedgerSnapshot(revision: 0, epoch: 0, connected: false, ledger: nil, events: [])
+    private static var didSimulateTimeout = false
     static func call<T: Decodable>(_ path: String, method: String, body: Data?) throws -> T {
         var data: Data
         if path == "health" { data = Data("{\"configured\":true}".utf8) }
         else if path == "v3/connections" { data = Data("{\"connections\":[]}".utf8) }
         else if path == "v3/disconnect" { snapshot.connected = false; snapshot.epoch += 1; snapshot.revision += 1; data = try JSONEncoder.tender.encode(snapshot) }
         else if path == "v3/ledger" && method == "PUT" {
+            if snapshot.connected, !didSimulateTimeout, ProcessInfo.processInfo.arguments.contains("--ai-timeout-test") {
+                didSimulateTimeout = true
+                throw URLError(.timedOut)
+            }
             let upload = try JSONDecoder.tender.decode(Upload.self, from: body!)
             guard upload.expectedRevision == snapshot.revision else { throw CloudServiceError(status: 409, message: "Fixture revision conflict") }
             snapshot.ledger = upload.ledger; snapshot.connected = true; snapshot.revision += 1; data = try JSONEncoder.tender.encode(snapshot)

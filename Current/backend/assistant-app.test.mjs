@@ -28,11 +28,16 @@ test('purchase reads redact bank identifiers in free text and give usable opaque
   change(s, 'transaction_note', { transactionID: found.bankTransactionID, note: 'Work purchase' });
   assert.equal(s.ledger.bankTransactionDetails['production:bank:coffee'].note, 'Work purchase');
 });
-test('settings changes save profile and reminders while preventing linked bank balance edits', () => {
-  const s = state(); change(s, 'save_settings', { profileName: 'Taylor', remindersEnabled: false, primaryAccountID: aid });
-  assert.equal(s.ledger.profileName, 'Taylor'); assert.equal(s.ledger.appPreferences.remindersEnabled, false);
-  assert.equal(read(s, 'settings').profile.name, 'Taylor'); assert.equal(read(s, 'settings').remindersEnabled, false);
+test('phone settings stay readable while assistant settings writes and linked bank balance edits are rejected', () => {
+  const s = state();
+  const phone = { ...s.ledger, profileName: 'Taylor', appPreferences: { remindersEnabled: false }, primaryAccountID: aid };
+  cloud.publishLedger(s, { expectedRevision: s.revision, timeZone: fixture.timeZone, ledger: phone, appAccessVersion: 1 }, now);
+  assert.equal(read(s, 'settings').profile.name, 'Taylor');
+  assert.equal(read(s, 'settings').remindersEnabled, false);
+  assert.equal(read(s, 'settings').primaryAccountID, aid);
   const before = structuredClone(s);
+  assert.throws(() => cloud.applyAssistantChange(s, { requestID: randomUUID(), issuedAt: fixture.now, expectedRevision: s.revision, kind: 'save_settings', arguments: { profileName: 'Changed', remindersEnabled: true, primaryAccountID: null } }, 'chatgpt', now), /Change settings on the iPhone/);
+  assert.deepEqual(s, before);
   assert.throws(() => cloud.applyAssistantChange(s, { requestID: randomUUID(), issuedAt: fixture.now, expectedRevision: s.revision, kind: 'save_offline_account', arguments: { accountID: aid, name: 'Fake', balanceCents: 1, isCash: false } }, 'chatgpt', now));
   assert.deepEqual(s, before);
 });
@@ -59,6 +64,40 @@ test('manual purchase edits and archive restore adjust only the current balance 
   s.ledger.accounts[0].available = 42000; s.ledger.accounts[0].balanceRevision = randomUUID();
   change(s, 'edit_purchase', { expenseID: r.entityID, merchant: 'Lunch corrected', amountCents: 1600, date: fixture.now, categoryID: cid, note: '' });
   assert.equal(s.ledger.accounts[0].available, 42000); assert.equal(s.ledger.expenses[0].assistantOrigin.provider, 'chatgpt');
+});
+test('a purchase can be assigned to and removed from a fixed expense without changing its other fields', () => {
+  const s = state(), recorded = purchase(s, { note: 'Keep this note' });
+  const fixedExpenseID = s.ledger.fixedExpenses[0].id;
+  const original = structuredClone(s.ledger.expenses[0]);
+  change(s, 'edit_purchase', { expenseID: recorded.entityID, fixedExpenseID });
+  const { assistantLastEdit, ...updated } = s.ledger.expenses[0];
+  assert.deepEqual(updated, { ...original, fixedExpenseID });
+  assert.equal(s.ledger.accounts[0].available, 50000);
+  change(s, 'edit_purchase', { expenseID: recorded.entityID, fixedExpenseID: null });
+  assert.equal(s.ledger.expenses[0].fixedExpenseID, null);
+});
+test('receipt line edits preserve the original attachment, payment data, purchase amount and balance', () => {
+  const s = state(), recorded = purchase(s);
+  Object.assign(s.ledger.expenses[0], { attachment: 'private.pdf', receipt: { payment: 'Card 2579', items: [] } });
+  const line = change(s, 'save_receipt_line', { expenseID: recorded.entityID, name: 'Tea', quantity: 1, totalCents: 450 });
+  change(s, 'save_receipt_line', { expenseID: recorded.entityID, lineID: line.entityID, name: 'Tea', quantity: 2, totalCents: 900 });
+  assert.deepEqual(read(s, 'receipt', { itemID: recorded.entityID }).items, [{ id: line.entityID, name: 'Tea', quantity: 2, total: 900 }]);
+  assert.equal(s.ledger.expenses[0].amount, 1200);
+  assert.equal(s.ledger.expenses[0].attachment, 'private.pdf');
+  assert.equal(s.ledger.expenses[0].receipt.payment, 'Card 2579');
+  assert.equal(s.ledger.accounts[0].available, 50000);
+  const before = structuredClone(s);
+  assert.throws(() => cloud.applyAssistantChange(s, { requestID: randomUUID(), issuedAt: fixture.now, expectedRevision: s.revision, kind: 'save_receipt_line', arguments: { expenseID: recorded.entityID, lineID: randomUUID(), name: 'Tea', quantity: 2, totalCents: 900 } }, 'chatgpt', now), /line is unavailable/);
+  assert.deepEqual(s, before);
+});
+test('clearing a grocery store preserves the plan and price history', () => {
+  const s = state(), plan = { name: 'Milk', quantity: 2, unit: 'bottle', plannedAt: '2026-11-03T19:00:00Z' };
+  const item = change(s, 'save_grocery', { ...plan, storeName: 'Market' });
+  change(s, 'grocery_price', { groceryID: item.entityID, priceCents: 350, storeName: 'Market', date: fixture.now });
+  change(s, 'save_grocery', { ...plan, groceryID: item.entityID, storeName: null });
+  assert.equal(s.ledger.groceries[0].storeName, undefined);
+  assert.equal(s.ledger.groceries[0].plannedAt, plan.plannedAt);
+  assert.equal(s.ledger.groceries[0].observations[0].store, 'Market');
 });
 test('envelope archive reassigns history and restore preserves assignments and funded allocations', () => {
   const s = state(); purchase(s);
@@ -154,14 +193,17 @@ test('Archive receipt inspection can read saved items without exposing payment o
   assert.equal(JSON.stringify(result).includes('2579'), false); assert.equal(JSON.stringify(result).includes('private-receipt'), false);
 });
 test('older phone uploads preserve app settings and handoffs they cannot encode', () => {
-  const s = state(); change(s, 'save_settings', { remindersEnabled: false }); change(s, 'open_screen', { screen: 'profile' });
+  const s = state();
+  cloud.publishLedger(s, { expectedRevision: s.revision, timeZone: fixture.timeZone, ledger: { ...s.ledger, appPreferences: { remindersEnabled: false } } }, now);
+  change(s, 'open_screen', { screen: 'profile' });
   const legacy = structuredClone(s.ledger); delete legacy.appPreferences; delete legacy.assistantScreenRequest;
   legacy.profileName = 'Phone edit';
   cloud.publishLedger(s, { expectedRevision: s.revision, timeZone: fixture.timeZone, ledger: legacy }, now);
   assert.equal(s.ledger.appPreferences?.remindersEnabled, false); assert.equal(s.ledger.assistantScreenRequest?.screen, 'profile'); assert.equal(s.ledger.profileName, 'Phone edit');
 });
 test('current phone uploads can explicitly clear optional app settings', () => {
-  const s = state(); change(s, 'save_settings', { remindersEnabled: false });
+  const s = state();
+  cloud.publishLedger(s, { expectedRevision: s.revision, timeZone: fixture.timeZone, ledger: { ...s.ledger, appPreferences: { remindersEnabled: false } } }, now);
   const current = structuredClone(s.ledger); delete current.appPreferences;
   cloud.publishLedger(s, { expectedRevision: s.revision, timeZone: fixture.timeZone, ledger: current, appAccessVersion: 1 }, now);
   assert.equal(s.ledger.appPreferences, undefined);

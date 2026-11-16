@@ -21,34 +21,58 @@ Server address: `https://tender-ai-connections.tender-bank-bridge.workers.dev/mc
 
 | Tool | Behavior |
 | --- | --- |
-| tender_context | Read saved balances, accounts, envelopes, fixed reserves, time zone, time and revision. |
+| tender_context | Read saved balances, accounts, fixed reserves, time zone, time and revision. Pass a `YYYY-MM` month to read that month's envelope plan. |
 | tender_find_purchases | Find bank/manual purchases by merchant, account and dates; up to 100 newest matches. |
-| tender_record_purchase | Record an explicitly requested manual USD purchase; ask whether the balance already includes it. |
+| tender_record_purchase | Record a manual USD purchase and optionally complete its grocery link in the same save. |
 | tender_categorize_transaction | Assign a posted USD bank purchase to an envelope or fixed expense, matching an existing manual receipt where applicable. |
 | tender_transaction_note | Replace the selected bank transaction’s note while preserving receipt references. |
-| tender_fixed_expense | Add/update a monthly reserve; does not pay a bill or move money. |
-| tender_monthly_allocations | Set the monthly total and all envelope amounts within the available funding cap. |
+| tender_fixed_expense | Add or update a fixed reserve shared by all months. |
+| tender_monthly_allocations | Set the envelope total and all envelope amounts for a `YYYY-MM` month. Current-month writes use the balance after unpaid fixed expenses as the cap. |
 
 Additional app tools:
 
 | Tool | Behavior |
 | --- | --- |
-| tender_app_data | Read profile/preferences, groceries/prices, recurring subscriptions, envelopes, reserves, accounts, Archive and receipt line items, with pagination. |
+| tender_app_data | Read Settings instructions, grocery plans, recurring schedules, subscription suggestions and extracted notice details, accounts, Archive and receipt lines. |
 | tender_report | Read spending totals, category allocations/comparisons, daily totals and unassigned spending for a date range. |
 | tender_shopping_check | Compare a proposed cost with its envelope and available funds after fixed reserves. |
-| tender_save_settings | Change profile name, primary card or reminder preference. |
 | tender_open_screen | Queue a one-time phone screen handoff, including profile/photos, accounts, backup, privacy and other app areas. |
-| tender_save_envelope | Create/edit an envelope within the existing total and funding cap. |
-| tender_edit_purchase | Correct a manual purchase, retaining receipts/source and applying only a current snapshot adjustment. |
-| tender_save_grocery | Create/edit grocery quantities, units, store, planned date and reminders. Checking an item does not charge money. |
+| tender_save_envelope | Create or edit a shared envelope and set its allocation within the selected month's total. |
+| tender_edit_purchase | Edit selected purchase fields or assign or clear a fixed expense. A manual amount edit adjusts a still-current deduction by the difference. |
+| tender_save_receipt_line | Add or correct a confirmed receipt line on a saved purchase while preserving its recorded amount and attachments. |
+| tender_save_grocery | Create or edit grocery quantities, units, stores, dates and reminders. Use null to clear a saved store. |
 | tender_grocery_price | Add an observed unit price to grocery history without creating a purchase. |
-| tender_save_recurring | Track/edit subscriptions and bills; does not pay or cancel an external subscription. |
+| tender_grocery_purchase | Link, replace or unlink a posted bank purchase, or link an existing manual purchase. |
+| tender_save_recurring | Track or edit subscriptions, bills and trials, including trials with an unknown renewal price. |
+| tender_mark_recurring_paid | Record an already-made payment and advance its due date in one save. |
+| tender_set_recurring_tracking | Record a provider cancellation in Tender or resume tracking. |
+| tender_review_subscription_suggestion | Ignore or reopen suggestions from purchase history. |
+| tender_confirm_subscription_suggestion | Save a recurring schedule from a reviewed purchase-history suggestion. |
+| tender_ignore_subscription_notice | Dismiss a pending subscription notice in Tender. |
+| tender_confirm_subscription_notice | Save reviewed renewal or trial details to a new or matched schedule. |
+| tender_confirm_subscription_cancellation | Record a reviewed cancellation notice against a matched schedule. |
 | tender_save_offline_account | Create/update a cash/offline account and manual balance. Cannot modify linked bank balances or connections. |
-| tender_archive_item | Archive/restore ordinary items and offline accounts, preserving related history and snapshot rules. |
+| tender_archive_item | Archive or restore ledger items and accounts, including saved linked-card history. |
 
-There are 19 total tools. The user explicitly reserved reset and delete-all for themselves. Camera/photos, OS permissions, sign-in, bank linking, complete backup/restore and privacy deletion remain user actions on the phone. Screen requests expire after 24 hours and are consumed once per account/device; they do not execute sensitive actions.
+There are 27 tools. For a Settings change, read `tender_app_data` with `{"section":"settings"}` and show the user the relevant menu path and steps. The user makes the change on their iPhone. Screen requests expire after 24 hours and are consumed once per account/device.
+
+To edit December 2026, call `tender_context` with `{"month":"2026-12"}` and use the returned revision, time and envelope IDs with `tender_monthly_allocations`. Send the same month and preserve amounts the user did not request to change. Omitting the month selects the current month in the ledger's time zone. The total is the amount available for envelopes after fixed expenses. A future plan starts at zero and syncs to the phone like other ledger edits.
 
 No tool transfers money, reveals bank credentials, uploads receipt images, permanently deletes records or replaces the full ledger. Balances are saved snapshots; the AI service does not independently refresh Plaid while the phone is closed. Duplicate-looking purchases require resolution, and bank categorization never deducts the balance twice. Pending purchases, credits and transfers cannot be categorized as posted spending.
+
+## Workflow coverage
+
+| App area | Available through MCP | Phone workflow |
+| --- | --- | --- |
+| Sign-in and Settings | Read saved preferences and Settings instructions. Queue screen navigation if requested. | Sign-in, password reset, profile, card design, notifications, AI approval and disconnection, backups, restore, reset, privacy controls and shortcuts. |
+| Accounts | Create and edit offline accounts and cash balances. Archive and restore offline accounts and linked-card history. Read linked bank names, saved balances and purchases. | Plaid connection, repair, disconnection and live refresh. |
+| Budgets | Edit monthly plans, envelope names/icons/allocations and shared fixed reserves. Archive and restore envelopes and fixed reserves. | A fixed reserve is shared across months in the app. |
+| Purchases | Record or edit a purchase, assign or clear a fixed expense, categorize a bank purchase, match a receipt, edit notes or receipt lines, and archive or restore. | Capture, attach or replace receipt files. |
+| Shopping and groceries | Check affordability, save plans and observations, clear a store, link or unlink a posted charge, and record a manual purchase with its grocery link. | Scan labels, dictate plans and attach price photos. |
+| Recurring and subscription email | Save schedules and unknown-price trials, record a payment and advance the due date, record cancellation or resumption, and review suggestions and synced notices. | Connect or scan Gmail, paste notices into Tender for extraction, and grant notifications. |
+| Activity and navigation | Find purchases and read reports by date. | Swipe dates and filters in the UI, export to Files and request a live bank refresh. |
+
+The MCP contract suite sends each advertised write through the MCP server to a disposable ledger and checks the saved change. It also tests read-only Settings guidance and all six supported Archive record types.
 
 ## Sync and recovery
 

@@ -17,7 +17,9 @@ extension Ledger {
         next.isDemo = false
         if !selection.keepBudgets {
             next.monthlyAllocation = 0
+            next.monthlyBudgetPlans = nil
             next.fixedExpenses = nil
+            next.monthlyFixedExpenses = nil
             for i in next.categories.indices { next.categories[i].limit = 0 }
         } else { next.initializeMonthlyAllocationIfNeeded() }
         next.expenses.removeAll { !selection.expenses.contains($0.id) }

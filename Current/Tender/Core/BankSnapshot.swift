@@ -13,6 +13,7 @@ struct BankSnapshot: Decodable, Identifiable, Sendable {
     var officialName: String? = nil
     var accountType: String? = nil
     var accountSubtype: String? = nil
+    var institutionPrimaryColor: String? = nil
 }
 
 extension BankSnapshot {
@@ -38,7 +39,7 @@ extension Ledger {
             accounts[index].isArchived = false
             accounts[index].snapshotAt = snapshot.retrievedAt
             accounts[index].source = "Plaid snapshot"
-            accounts[index].bankDetails = snapshot.details
+            accounts[index].bankDetails = snapshot.details(preservingColorFrom: linked?.bankDetails)
         } else {
             accounts.append(Account(name: snapshot.displayName, available: amount, source: "Plaid snapshot", snapshotAt: snapshot.retrievedAt, balanceRevision: UUID(), bankAccountKey: key, bankDetails: snapshot.details))
         }
@@ -47,8 +48,24 @@ extension Ledger {
 
 extension BankSnapshot {
     var details: BankAccountDetails {
-        BankAccountDetails(itemID: itemID, institutionName: institutionName, bankName: name, mask: mask,
+        let color = institutionPrimaryColor.flatMap { value -> String? in
+            guard value.utf8.count == 7, value.range(of: "^#[0-9a-fA-F]{6}$", options: .regularExpression) != nil else { return nil }
+            return value.uppercased()
+        }
+        return BankAccountDetails(itemID: itemID, institutionName: institutionName, bankName: name, mask: mask,
             currentBalance: currentCents, currency: currency ?? "USD", officialName: officialName,
-            accountType: accountType, accountSubtype: accountSubtype)
+            accountType: accountType, accountSubtype: accountSubtype, institutionPrimaryColor: color)
+    }
+
+    /// Optional branding can be missing on otherwise valid balance updates.
+    /// Callers supply saved details only for the same provider account key.
+    func details(preservingColorFrom previous: BankAccountDetails?) -> BankAccountDetails {
+        var next = details
+        guard next.institutionPrimaryColor == nil, let previous else { return next }
+        if let currentItem = next.itemID, let previousItem = previous.itemID, currentItem != previousItem { return next }
+        if let currentName = next.institutionName, let previousName = previous.institutionName,
+           currentName.caseInsensitiveCompare(previousName) != .orderedSame { return next }
+        next.institutionPrimaryColor = previous.institutionPrimaryColor
+        return next
     }
 }

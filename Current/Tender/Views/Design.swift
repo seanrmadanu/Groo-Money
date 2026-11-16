@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 enum Ink {
     static let green = Color(light: 0x173F35, dark: 0xDCE9D9)
@@ -6,6 +7,9 @@ enum Ink {
     static let card = Color(light: 0xFFFDF5, dark: 0x20392F)
     static let muted = Color(light: 0x59685B, dark: 0xAEC1B0)
     static let line = Color(light: 0xC9CDBC, dark: 0x4C6555)
+    static let heading = Color(light: 0x132B18, dark: 0xDCE9D9)
+    static let rule = Color(light: 0xE2DED4, dark: 0x4C6555)
+    static let periodControl = Color(light: 0xE0E0D2, dark: 0x263A32)
     static let accent = Color(light: 0x38634A, dark: 0xA5C9A3)
     static let destructive = Color(light: 0xC62828, dark: 0xC62828)
     static let warning = Color(light: 0x8E421F, dark: 0xF2BC91)
@@ -20,53 +24,95 @@ extension Color {
 }
 struct Engraving: View {
     var light = false
+
     var body: some View {
         Canvas { context, size in
-            // Vector strokes stay crisp at every display scale. Keep engraving
-            // decorative: solid cards always sit beneath financial text.
-            let ink = (light ? Color.white : Ink.green)
-            for line in 0..<36 {
-                var path = Path()
-                for step in 0...120 {
-                    let x = size.width * CGFloat(step) / 120
-                    let y = CGFloat(line) * 8 + sin(x / 46 + CGFloat(line) * 0.13) * 10
-                    if step == 0 { path.move(to: CGPoint(x: x, y: y)) }
-                    else { path.addLine(to: CGPoint(x: x, y: y)) }
+            let center = CGPoint(x: size.width / 2, y: size.height / 2)
+            let span = min(size.width / 2, 390)
+            let ink = light ? Color.white : Ink.accent
+            var ribbons = Path()
+            for line in 0..<15 {
+                let spacing = CGFloat(line) * 4.5
+                for direction in [-1.0, 1.0] {
+                    for step in 0...144 {
+                        let x = CGFloat(step - 72) / 72
+                        let pinch = 1 - x * x
+                        let wave = cos(x * .pi * 2) * (15 + spacing * 0.14)
+                        let y = direction * (32 + spacing + pinch * wave)
+                        let point = CGPoint(x: center.x + x * span, y: center.y + y)
+                        if step == 0 { ribbons.move(to: point) }
+                        else { ribbons.addLine(to: point) }
+                    }
                 }
-                context.stroke(path, with: .color(ink.opacity(light ? 0.07 : 0.045)), lineWidth: 0.5)
             }
-            for i in 0..<48 {
-                var path = Path()
-                let offset = CGFloat(i) * 7
-                path.move(to: CGPoint(x: -100 + offset, y: -40))
-                path.addCurve(to: CGPoint(x: size.width + 70, y: size.height + offset), control1: CGPoint(x: size.width * 0.75 + offset, y: -60), control2: CGPoint(x: size.width * 0.1 + offset, y: size.height * 0.9))
-                context.stroke(path, with: .color((light ? Color.white : Ink.green).opacity(light ? 0.13 : 0.11)), lineWidth: 0.7)
-            }
-            for ring in 0..<26 {
-                var path = Path()
-                for step in 0...360 {
-                    let angle = Double(step) * .pi / 180
-                    let radius = 28 + Double(ring) * 3.7 + sin(angle * 12) * (4 + Double(ring) * 0.16)
-                    let point = CGPoint(x: size.width * 0.82 + CGFloat(cos(angle) * radius), y: size.height * 0.48 + CGFloat(sin(angle) * radius))
-                    if step == 0 { path.move(to: point) } else { path.addLine(to: point) }
+            context.stroke(ribbons, with: .color(ink.opacity(0.12)), lineWidth: 0.55)
+
+            var rosette = Path()
+            for ring in 0..<18 {
+                let coreRadius = span * (0.11 + CGFloat(ring) * 0.024)
+                for step in 0..<288 {
+                    let angle = CGFloat(step) * .pi / 144
+                    let radius = coreRadius * (1 + cos(angle * 12) * 0.14 + cos(angle * 24) * 0.035)
+                    let point = CGPoint(x: center.x + cos(angle) * radius, y: center.y + sin(angle) * radius)
+                    if step == 0 { rosette.move(to: point) }
+                    else { rosette.addLine(to: point) }
                 }
-                path.closeSubpath()
-                context.stroke(path, with: .color(ink.opacity(light ? 0.17 : 0.12)), lineWidth: 0.55)
+                rosette.closeSubpath()
             }
+            context.stroke(rosette, with: .color(ink.opacity(0.18)), lineWidth: 0.55)
         }.allowsHitTesting(false).accessibilityHidden(true)
     }
 }
+
+struct PaperBackground: View {
+    var body: some View {
+        ZStack(alignment: .top) {
+            Ink.paper.ignoresSafeArea()
+            Engraving().frame(height: 270)
+                .mask {
+                    LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.19),
+                        .init(color: .black, location: 0.81), .init(color: .clear, location: 1)],
+                        startPoint: .leading, endPoint: .trailing)
+                }
+                .frame(maxHeight: .infinity, alignment: .top).ignoresSafeArea()
+        }
+    }
+}
+
+struct PaperDivider: View {
+    @Environment(\.pixelLength) private var pixelLength
+
+    var body: some View {
+        Rectangle().fill(Ink.rule).frame(height: pixelLength)
+            .allowsHitTesting(false).accessibilityHidden(true)
+    }
+}
+
 struct PaperScreen<Content: View>: View {
-    @ViewBuilder var content: Content
+    private let source: StaticString
+    private let line: UInt
+    private let usesStandardHeader: Bool
+    private let content: Content
+    init(source: StaticString = #fileID, line: UInt = #line, usesStandardHeader: Bool = true,
+         @ViewBuilder content: () -> Content) {
+        self.source = source
+        self.line = line
+        self.usesStandardHeader = usesStandardHeader
+        self.content = content()
+    }
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 25) { content }.padding(.horizontal, 22).padding(.top, 12).padding(.bottom, 28)
+            VStack(alignment: .leading, spacing: 20) { content }
+                .padding(.horizontal, 16).padding(.top, 16).padding(.bottom, 28)
                 .frame(maxWidth: 700).frame(maxWidth: .infinity)
-
         }.scrollIndicators(.hidden).scrollDismissesKeyboard(.interactively)
-            .background { Ink.paper.ignoresSafeArea(); Engraving().frame(height: 280).frame(maxHeight: .infinity, alignment: .top).ignoresSafeArea().opacity(0.6) }
+            .background {
+                if usesStandardHeader { PaperBackground() }
+                else { Ink.paper.ignoresSafeArea() }
+            }
+            .paperNavigationRule(visible: usesStandardHeader)
             .foregroundStyle(Ink.green)
-
+            .onAppear { TenderTrace.point(.screen, source: source, line: line) }
     }
 }
 struct SectionHeading: View {
@@ -74,14 +120,92 @@ struct SectionHeading: View {
     var subtitle: String? = nil
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
-            Text(title).font(.system(.title2, design: .serif).weight(.semibold))
+            Text(title).font(.title3.weight(.semibold)).foregroundStyle(Ink.heading)
             if let subtitle { Text(subtitle).font(.subheadline).foregroundStyle(Ink.muted) }
-        }.accessibilityElement(children: .combine)
+        }.accessibilityElement(children: .combine).accessibilityAddTraits(.isHeader)
     }
 }
 struct PaperCard<Content: View>: View {
+    var spacing: CGFloat = 14
     @ViewBuilder var content: Content
-    var body: some View { VStack(alignment: .leading, spacing: 16) { content }.padding(18).frame(maxWidth: .infinity, alignment: .leading).background(Ink.card, in: RoundedRectangle(cornerRadius: 18)).overlay(RoundedRectangle(cornerRadius: 18).stroke(Ink.line, lineWidth: 0.7)).shadow(color: Ink.green.opacity(0.035), radius: 10, x: 0, y: 4) }
+    var body: some View {
+        VStack(alignment: .leading, spacing: spacing) { content }.padding(16)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Ink.card, in: RoundedRectangle(cornerRadius: 13))
+            .overlay { RoundedRectangle(cornerRadius: 13).strokeBorder(Ink.rule, lineWidth: 1).allowsHitTesting(false) }
+    }
+}
+
+struct PaperRows<Data: RandomAccessCollection, Row: View>: View where Data.Element: Identifiable {
+    let items: Data
+    @ViewBuilder let row: (Data.Element) -> Row
+
+    var body: some View {
+        VStack(spacing: 0) {
+            ForEach(items) { item in
+                if item.id != items.first?.id { PaperDivider() }
+                row(item)
+            }
+        }
+    }
+}
+
+struct PaperPeriodHeader<Title: View, Controls: View>: View {
+    @Environment(\.dynamicTypeSize) private var textSize
+    @ViewBuilder var title: Title
+    @ViewBuilder var controls: Controls
+
+    var body: some View {
+        if textSize.isAccessibilitySize {
+            VStack(alignment: .leading, spacing: 8) { title; controls }
+                .frame(maxWidth: .infinity, alignment: .leading)
+        } else {
+            HStack(spacing: 8) {
+                title.lineLimit(1).minimumScaleFactor(0.65).frame(maxWidth: .infinity, alignment: .leading)
+                controls.fixedSize(horizontal: true, vertical: false)
+            }
+        }
+    }
+}
+
+struct PaperMonthTitle: View {
+    @ScaledMetric(relativeTo: .title2) private var size = 22.0
+    let month: Date
+    var calendar: Calendar = .current
+
+    var body: some View {
+        let format = Date.FormatStyle(calendar: calendar)
+        Text("\(Text(month, format: format.month(.wide)).bold()) \(Text(month, format: format.year()))")
+            .font(.system(size: size)).foregroundStyle(Ink.heading).accessibilityAddTraits(.isHeader)
+    }
+}
+
+struct PaperPeriodArrow: View {
+    @Environment(\.isEnabled) private var isEnabled
+    let symbol: String
+    let label: String
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: symbol).font(.system(size: 13)).frame(width: 25, height: 25)
+                .background(Ink.periodControl, in: Circle())
+                .frame(width: 44, height: 44).contentShape(Rectangle())
+        }.buttonStyle(.plain).foregroundStyle(Ink.heading)
+            .opacity(isEnabled ? 1 : 0.45).accessibilityLabel(label)
+    }
+}
+
+struct PaperPeriodPill: View {
+    @ScaledMetric(relativeTo: .subheadline) private var size = 13.0
+    let title: String
+    var minWidth: CGFloat = 86
+
+    var body: some View {
+        Text(title).font(.system(size: size)).lineLimit(1).padding(.horizontal, 12)
+            .frame(minWidth: minWidth, minHeight: 26).background(Ink.periodControl, in: Capsule())
+            .frame(minHeight: 44).contentShape(Rectangle()).foregroundStyle(Ink.heading)
+    }
 }
 struct PrimaryButton: ButtonStyle {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -95,7 +219,8 @@ struct PrimaryButton: ButtonStyle {
 }
 struct CategoryIcon: View {
     var symbol: String
-    var body: some View { Image(systemName: symbol).font(.system(size: 20, weight: .medium)).frame(width: 44, height: 44).background(Ink.paper, in: RoundedRectangle(cornerRadius: 13)).accessibilityHidden(true) }
+    var isDecorative = true
+    var body: some View { Image(systemName: symbol).font(.system(size: 20, weight: .medium)).frame(width: 44, height: 44).background(Ink.paper, in: RoundedRectangle(cornerRadius: 13)).accessibilityHidden(isDecorative) }
 }
 struct AmountRow: View {
     var label: String
@@ -137,8 +262,80 @@ struct BudgetMeter: View {
 }
 
 extension View {
-    func paperForm() -> some View {
-        self.scrollIndicators(.hidden).scrollContentBackground(.hidden).background(Ink.paper).tint(Ink.green)
+    func paperPeriodSwipe(_ change: @escaping (Int) -> Void) -> some View {
+        gesture(PeriodSwipe(change: change))
+    }
+
+    func pullToRefresh(_ screen: ScreenRefresh) -> some View {
+        modifier(ScreenRefreshModifier(screen: screen))
+    }
+
+    func paperNavigationRule(visible: Bool = true) -> some View {
+        navigationBarTitleDisplayMode(.inline)
+            .overlay(alignment: .top) { if visible { PaperDivider() } }
+    }
+
+    func paperTitle(_ title: String) -> some View {
+        navigationTitle(title).toolbar {
+            ToolbarItem(placement: .principal) {
+                Text(title).font(.title3.bold()).foregroundStyle(Ink.heading)
+                    .lineLimit(1).minimumScaleFactor(0.75).accessibilityAddTraits(.isHeader)
+            }
+        }
+    }
+
+    func paperForm(source: StaticString = #fileID, line: UInt = #line) -> some View {
+        scrollIndicators(.hidden).scrollContentBackground(.hidden).background(Ink.paper.ignoresSafeArea())
+            .paperNavigationRule().tint(Ink.green)
+            .onAppear { TenderTrace.point(.screen, source: source, line: line) }
+    }
+
+    func paperListRows() -> some View {
+        listRowBackground(Ink.card).listRowSeparatorTint(Ink.rule)
+    }
+}
+
+private struct PeriodSwipe: UIGestureRecognizerRepresentable {
+    let change: (Int) -> Void
+
+    func makeCoordinator(converter: CoordinateSpaceConverter) -> Coordinator { Coordinator() }
+
+    func makeUIGestureRecognizer(context: Context) -> UIPanGestureRecognizer {
+        let recognizer = UIPanGestureRecognizer()
+        recognizer.delegate = context.coordinator
+        recognizer.maximumNumberOfTouches = 1
+        recognizer.cancelsTouchesInView = true
+        return recognizer
+    }
+
+    func handleUIGestureRecognizerAction(_ recognizer: UIPanGestureRecognizer, context: Context) {
+        guard recognizer.state == .ended else { return }
+        let movement = recognizer.translation(in: recognizer.view)
+        guard abs(movement.x) >= 60, abs(movement.x) > abs(movement.y) * 1.5 else { return }
+        change(movement.x < 0 ? 1 : -1)
+    }
+
+    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+            guard let pan = gestureRecognizer as? UIPanGestureRecognizer else { return false }
+            let movement = pan.translation(in: pan.view)
+            return abs(movement.x) > abs(movement.y) * 1.5
+        }
+
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
+            // The vertical scroll view can also recognize a pan that starts on a row.
+            (other.view as? UIScrollView)?.panGestureRecognizer === other
+        }
+    }
+}
+
+private struct ScreenRefreshModifier: ViewModifier {
+    @Environment(LedgerStore.self) private var store
+    let screen: ScreenRefresh
+
+    func body(content: Content) -> some View {
+        content.scrollBounceBehavior(.always, axes: .vertical)
+            .refreshable { await store.refreshScreen(screen) }
     }
 }
 struct EmptyNote: View {
@@ -154,9 +351,12 @@ struct TenderField: View {
     @Binding var text: String
     var axis: Axis
     var numeric: Bool
+    private let autofocus: Bool
     @State private var selection: TextSelection?
     @FocusState private var focused: Bool
-    init(_ title: String, text: Binding<String>, axis: Axis = .horizontal, numeric: Bool = false) { self.title = title; self._text = text; self.axis = axis; self.numeric = numeric }
+    init(_ title: String, text: Binding<String>, axis: Axis = .horizontal, numeric: Bool = false, autofocus: Bool = false) {
+        self.title = title; self._text = text; self.axis = axis; self.numeric = numeric; self.autofocus = autofocus
+    }
     private var input: Binding<String> {
         Binding(get: { numeric && !focused && Money.cents(text) == 0 ? "" : text }, set: { text = $0 })
     }
@@ -166,6 +366,9 @@ struct TenderField: View {
             .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
             .contentShape(Rectangle())
             .simultaneousGesture(TapGesture().onEnded { focused = true })
+            .onAppear {
+                if autofocus { DispatchQueue.main.async { focused = true } }
+            }
             .onChange(of: focused) { _, active in
                 guard numeric, active else { return }
                 if Money.cents(text) == 0 { text = "" }
@@ -195,10 +398,15 @@ struct BottomAdd: ViewModifier {
     var title: String
     var identifier: String? = nil
     var enabled = true
+    let source: StaticString
+    let line: UInt
     var action: () -> Void
     func body(content: Content) -> some View {
         content.safeAreaInset(edge: .bottom, alignment: .trailing, spacing: 0) {
-            Button(action: action) {
+            Button {
+                TenderTrace.point(.primaryAction, source: source, line: line)
+                action()
+            } label: {
                 if textSize.isAccessibilitySize {
                     Image(systemName: "plus").font(.system(size: 24, weight: .semibold)).frame(width: 56, height: 56)
                 } else {
@@ -216,5 +424,8 @@ struct BottomAdd: ViewModifier {
 }
 extension View {
     // Pass an identifier when a sheet's button has the same title as one on the screen behind it.
-    func bottomAdd(_ title: String, identifier: String? = nil, enabled: Bool = true, action: @escaping () -> Void) -> some View { modifier(BottomAdd(title: title, identifier: identifier, enabled: enabled, action: action)) }
+    func bottomAdd(_ title: String, identifier: String? = nil, enabled: Bool = true,
+                   source: StaticString = #fileID, line: UInt = #line, action: @escaping () -> Void) -> some View {
+        modifier(BottomAdd(title: title, identifier: identifier, enabled: enabled, source: source, line: line, action: action))
+    }
 }

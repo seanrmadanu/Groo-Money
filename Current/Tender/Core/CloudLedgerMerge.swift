@@ -6,14 +6,29 @@ public enum CloudMergeError: Error { case conflict([String]), invalidData }
 /// a remote snapshot is never blindly written over newer phone changes.
 public enum CloudLedgerMerge {
     public static func merge(base: Ledger?, local: Ledger, remote: Ledger) throws -> Ledger {
+        _ = try local.validated()
+        _ = try remote.validated()
+        if let base { _ = try base.validated() }
         if local == remote { return local }
         guard let base else {
-            let pristine = local.accounts.isEmpty && local.expenses.isEmpty && local.recurring.isEmpty && local.groceries.isEmpty && local.activeFixedExpenses.isEmpty && local.monthlyBudget == 0 && local.categories.map(\.name) == Ledger.empty().categories.map(\.name)
+            let defaults = Ledger.empty().categories
+            let defaultEnvelopes = local.categories.count == defaults.count && zip(local.categories, defaults).allSatisfy {
+                $0.name == $1.name && $0.symbol == $1.symbol && $0.limit == 0 && $0.assistantLastEdit == nil
+            }
+            let archive = local.archivedItems
+            let pristine = !local.isDemo && local.accounts.isEmpty && local.expenses.isEmpty && local.recurring.isEmpty && local.groceries.isEmpty &&
+                (local.fixedExpenses ?? []).isEmpty && (local.monthlyFixedExpenses ?? [:]).isEmpty &&
+                local.monthlyBudget == 0 && (local.monthlyBudgetPlans ?? [:]).isEmpty && defaultEnvelopes &&
+                (archive?.envelopes ?? []).isEmpty && (archive?.expenses ?? []).isEmpty && (archive?.recurring ?? []).isEmpty && (archive?.groceries ?? []).isEmpty &&
+                (local.archivedCards ?? []).isEmpty && (local.bankActivity ?? []).isEmpty && (local.bankTransactionDetails ?? [:]).isEmpty &&
+                (local.subscriptionMailboxes ?? []).isEmpty && (local.subscriptionEmails ?? []).isEmpty && (local.ignoredSubscriptionIDs ?? []).isEmpty &&
+                local.bankSync == nil && local.appPreferences == nil && local.assistantScreenRequest == nil
             guard pristine else { throw CloudMergeError.conflict(["Existing phone and cloud ledgers"]) }
             var result = remote
             // Photo bytes remain device-local. Preserve this phone's profile crop.
             result.profilePhoto = local.profilePhoto
             if let name = local.profileName { result.profileName = name }
+            if let frameSize = local.profileFrameSize { result.profileFrameSize = frameSize }
             return try result.validated()
         }
         func object(_ ledger: Ledger) throws -> Any { try JSONSerialization.jsonObject(with: JSONEncoder.tender.encode(ledger)) }
@@ -33,6 +48,9 @@ public enum CloudLedgerMerge {
         if same(local, remote) { return local }
         if same(local, base) { return remote }
         if same(remote, base) { return local }
+        // Merge different months independently. Concurrent edits to one plan
+        // must be reviewed together so its total and allocations stay consistent.
+        if path.hasPrefix("monthlyBudgetPlans.") { conflicts.append(path); return local }
         if let l = local as? [String: Any], let r = remote as? [String: Any] {
             let b = base as? [String: Any] ?? [:]
             var result: [String: Any] = [:]
@@ -52,7 +70,8 @@ public enum CloudLedgerMerge {
             let lo = li.filter(surviving.contains), ro = ri.filter(surviving.contains), bo = bi.filter(surviving.contains)
             if lo != bo && ro != bo && lo != ro { conflicts.append(path + ".order"); return local }
             var order = lo != bo ? li : ri
-            order += li.filter { !order.contains($0) }
+            var orderedIDs = Set(order)
+            for id in ri + li where orderedIDs.insert(id).inserted { order.append(id) }
             var result: [Any] = []
             for id in order {
                 if let value = mergeValue(base: bm[id], local: lm[id], remote: rm[id], path: path + "." + id, conflicts: &conflicts) { result.append(value) }

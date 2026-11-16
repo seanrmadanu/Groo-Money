@@ -1,3 +1,7 @@
+## Current checklist — November 9, 2026
+
+Use the [current workflow test checklist](Tender-Workflow-Test-Checklist.md) and [development status with 38 user workflows](Tender-Development-Status.md). The October checklist below is retained as history; its old missing-feature and deployment notes do not describe the latest source.
+
 ## Latest local status — October 21, 2026
 
 Work in **Current/Tender.xcodeproj**. V3 was imported with a recoverable pre-import

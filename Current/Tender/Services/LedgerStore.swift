@@ -16,6 +16,8 @@ final class LedgerStore {
     var cloudConflict: CloudLedgerSnapshot?
     var pendingAIAuthorization: String?
     @ObservationIgnored var cloudSyncTask: Task<Void, Never>?
+    @ObservationIgnored var cloudSyncInProgress = false
+    @ObservationIgnored var cloudSyncWaiters: [CheckedContinuation<Void, Never>] = []
     private var bankPreferenceSuffix: String { accountScope.map { "." + $0 } ?? "" }
     var bankClient: BankClient? {
         #if DEBUG
@@ -30,6 +32,16 @@ final class LedgerStore {
         return BankConfiguration.load().map { BankClient(configuration: $0) }
     }
     var ledger: Ledger
+    @ObservationIgnored private var logoHistory: [BankActivityItem]?
+    @ObservationIgnored private var merchantLogos: [String: URL] = [:]
+    func merchantLogoURL(for name: String) -> URL? {
+        let activity = ledger.bankActivity
+        if activity != logoHistory {
+            merchantLogos = MerchantBrand.index((activity ?? []).lazy.flatMap(\.transactions))
+            logoHistory = activity
+        }
+        return merchantLogos[MerchantBrand.key(name)]
+    }
     var error: String?
     private(set) var hasLoaded = false
     private(set) var startupReady = false
@@ -38,6 +50,7 @@ final class LedgerStore {
     private var loadingTask: Task<Ledger, Error>?
     private let startupLog = Logger(subsystem: "com.sean.tender", category: "Startup")
     var bankUpdating = false
+    @ObservationIgnored private var bankRefreshWaiters: [CheckedContinuation<Bool, Never>] = []
     var bankMaintenance = false
     var bankMessage: String?
     let bankNetwork = BankNetworkStatus()
@@ -89,6 +102,7 @@ final class LedgerStore {
     // can hold the system launch screen on the main actor.
     func loadIfNeeded() async {
         guard !hasLoaded else { return }
+        let trace = TenderTrace.begin(.ledgerLoad)
         if loadingTask == nil {
             let root = root
             var initial: Ledger?
@@ -137,12 +151,14 @@ final class LedgerStore {
         }
         hasLoaded = true
         loadingTask = nil
+        trace.end(storageHealthy ? .success : .failed)
         startupLog.info("Local ledger load finished in \(String(describing: started.duration(to: .now)), privacy: .public); healthy=\(self.storageHealthy, privacy: .public)")
     }
     func prepareForHome() async {
         guard !startupReady, !preparingHome else { return }
+        let trace = TenderTrace.begin(.homeReady)
         preparingHome = true
-        defer { preparingHome = false; startupReady = true }
+        defer { preparingHome = false; startupReady = true; trace.end(storageHealthy ? .success : .failed) }
         await loadIfNeeded()
         guard storageHealthy, !ledger.isDemo else { return }
         if cloudState.enabled { await synchronizeCloud() }
@@ -152,22 +168,30 @@ final class LedgerStore {
         let needsBankRefresh = hasBankAccounts || hasPendingBankImport || isAccountLedger
         if needsBankRefresh { _ = await refreshBank(force: true) }
     }
-    @discardableResult func update(_ change: (inout Ledger) throws -> Void) -> Bool {
-        guard storageHealthy else { error = "Restore a valid backup before editing this ledger."; return false }
+    @discardableResult func update(_ change: (inout Ledger) throws -> Void, source: StaticString = #fileID, line: UInt = #line) -> Bool {
+        let trace = TenderTrace.begin(.ledgerWrite, source: source, line: line)
+        var outcome = TenderTraceOutcome.failed
+        defer { trace.end(outcome) }
+        guard storageHealthy else { outcome = .rejected; error = "Restore a valid backup before editing this ledger."; return false }
         do {
             var next = ledger
             next.initializeMonthlyAllocationIfNeeded()
             try change(&next)
-            _ = try next.validated()
-            try JSONEncoder.tender.encode(next).write(to: root.appending(path: "ledger.json"), options: [.atomic, .completeFileProtection])
+            _ = try TenderTrace.measure(.validation) { try next.validated() }
+            try TenderTrace.measure(.diskWrite) {
+                try JSONEncoder.tender.encode(next).write(to: root.appending(path: "ledger.json"), options: [.atomic, .completeFileProtection])
+            }
             ledger = next
             scheduleCloudSync()
+            outcome = .success
             return true
         } catch LedgerError.staleEdit {
+            outcome = .conflict
             self.error = "This item changed while you were editing. Reopen it to review the newest version."
             return false
         } catch LedgerError.budgetUnavailable {
-            self.error = "Your monthly allocation must fit within the account balances remaining after fixed expenses. Envelope allocations must also fit within that total."
+            outcome = .rejected
+            self.error = "Envelope allocations must fit within the monthly total. This month’s allocations must also fit within the balance after fixed expenses."
             return false
         } catch { self.error = "Couldn’t save this change. Check the values and available storage, then try again."; return false }
     }
@@ -181,9 +205,13 @@ final class LedgerStore {
         } catch { self.error = "Couldn’t preserve a recovery copy. Your existing ledger is unchanged."; return false }
     }
     func restore(_ data: Data) {
+        let trace = TenderTrace.begin(.backupRestore)
+        var outcome = TenderTraceOutcome.rejected
+        defer { trace.end(outcome) }
         guard !cloudState.enabled && !cloudBusy else { error = "Disconnect AI Connections in Settings before restoring a backup, so cloud changes cannot replace the restored ledger."; return }
         guard !bankUpdating, !bankMaintenance, !gmail.busy else { error = "Wait for bank and email updates to finish before restoring."; return }
         var stagedFiles: [URL] = []
+        outcome = .failed
         do {
             guard data.count < LedgerArchive.maximumEncodedBytes else { throw LedgerError.invalidBackup }
             var next: Ledger
@@ -219,12 +247,16 @@ final class LedgerStore {
             UserDefaults.standard.set(true, forKey: "bankAccessPaused" + bankPreferenceSuffix)
             bankMessage = "Backup restored. Reauthorize your bank in Settings before fetching current information."
             Task { await refreshReminders() }
+            outcome = .success
         } catch {
             for file in stagedFiles { try? FileManager.default.removeItem(at: file) }
             self.error = "This isn’t a supported Tender backup, or it couldn’t be saved. Your current ledger is unchanged."
         }
     }
     func completeBackup() throws -> Data {
+        let trace = TenderTrace.begin(.backupExport)
+        var outcome = TenderTraceOutcome.failed
+        defer { trace.end(outcome) }
         var attachments: [String: Data] = [:]
         var total = 0
         for name in ledger.attachmentNames {
@@ -238,27 +270,32 @@ final class LedgerStore {
         let archive = try LedgerArchive(ledger: ledger, attachments: attachments).validated()
         let data = try JSONEncoder.tender.encode(archive)
         guard data.count < LedgerArchive.maximumEncodedBytes else { throw LedgerError.invalidBackup }
+        outcome = .success
         return data
     }
     func attach(_ data: Data, extension ext: String) throws -> String {
-        guard data.count <= 20_000_000 else { throw CocoaError(.fileWriteFileExists) }
-        let name = UUID().uuidString + "." + ext
-        try data.write(to: attachmentURL(name), options: [.atomic, .completeFileProtection])
-        return name
+        try TenderTrace.measure(.attachmentWrite) {
+            guard data.count <= 20_000_000 else { throw CocoaError(.fileWriteFileExists) }
+            let name = UUID().uuidString + "." + ext
+            try data.write(to: attachmentURL(name), options: [.atomic, .completeFileProtection])
+            return name
+        }
     }
     func attachmentURL(_ name: String) -> URL { root.appending(path: "Attachments").appending(path: (name as NSString).lastPathComponent) }
     func refreshReminders() async {
         #if DEBUG
         if ProcessInfo.processInfo.arguments.contains("--ui-testing") && !ProcessInfo.processInfo.arguments.contains("--ai-reminder-test") { return }
         #endif
+        let trace = TenderTrace.begin(.reminders)
+        var outcome = TenderTraceOutcome.success
+        defer { trace.end(outcome) }
         let center = UNUserNotificationCenter.current()
         let old = await center.pendingNotificationRequests()
         center.removePendingNotificationRequests(withIdentifiers: old.map(\.identifier))
         guard ledger.appPreferences?.remindersEnabled != false else { return }
         var reminders: [(String, Date, String, String)] = []
         for bill in ledger.activeRecurring where bill.remind {
-            let day = Calendar.current.date(byAdding: .day, value: bill.trialEndsAt == nil ? -1 : -3, to: bill.trialEndsAt ?? bill.nextDue)!
-            let fire = Calendar.current.date(bySettingHour: 9, minute: 0, second: 0, of: day)!
+            guard let fire = bill.reminderDate() else { continue }
             reminders.append((bill.id.uuidString, fire, bill.trialEndsAt == nil ? "Estimated renewal" : "Trial ending soon", bill.name + " · " + (bill.renewalAmountUnknown == true ? "Check renewal price" : Money.format(bill.amount))))
         }
         for item in ledger.groceries where item.remind == true && item.purchasedAt == nil {
@@ -270,7 +307,7 @@ final class LedgerStore {
             let content = UNMutableNotificationContent(); content.title = title; content.body = body; content.sound = .default
             let parts = Calendar.current.dateComponents([.year, .month, .day, .hour, .minute], from: date)
             do { try await center.add(UNNotificationRequest(identifier: id, content: content, trigger: UNCalendarNotificationTrigger(dateMatching: parts, repeats: false))) }
-            catch { self.error = "A reminder could not be scheduled. Check notification access in Settings." }
+            catch { outcome = .failed; self.error = "A reminder could not be scheduled. Check notification access in Settings." }
         }
     }
     func markBankImportPending(_ pending: Bool) {
@@ -291,18 +328,66 @@ final class LedgerStore {
             await refreshBank()
         }
     }
-    @discardableResult func refreshBank(force: Bool = false, finishingImport: Bool = false) async -> Bool {
+    func refreshScreen(_ screen: ScreenRefresh) async {
+        await loadIfNeeded()
+        guard !Task.isCancelled else { return }
+        guard storageHealthy else {
+            error = "The saved ledger couldn’t be opened. Restore a valid backup to refresh this screen."
+            return
+        }
+        let failures = await screen.run { source in
+            switch source {
+            case .bank:
+                guard !ledger.isDemo, bankClient != nil || hasBankAccounts else { return true }
+                let refreshed = await refreshBank(force: true, waitForInFlight: true)
+                return refreshed || (!hasBankAccounts && !hasPendingBankImport && bankMessage == nil)
+            case .cloud:
+                guard cloudState.enabled || cloudSyncInProgress else { return true }
+                guard canConnectAI, !bankMaintenance else { return false }
+                await synchronizeCloud(waitForInFlight: true)
+                return !bankMaintenance && !cloudBusy && cloudMessage == nil && cloudConflict == nil
+            case .profile:
+                return await accountAuth?.loadProfileIfNeeded(force: true) ?? true
+            case .email:
+                await gmail.refresh(store: self, force: true, waitForInFlight: true)
+                // The email screen displays the scan result, including partial failures.
+                return true
+            }
+        }
+        guard !Task.isCancelled, error == nil, !failures.isEmpty else { return }
+        let sources = failures.map { source in
+            switch source {
+            case .bank: "bank balances and transactions"
+            case .cloud: "cloud ledger"
+            case .profile: "account profile"
+            case .email: "subscription emails"
+            }
+        }.formatted(.list(type: .and))
+        error = "Couldn’t fully refresh your \(sources). Some information may still reflect the last saved update."
+    }
+
+    @discardableResult func refreshBank(force: Bool = false, finishingImport: Bool = false, waitForInFlight: Bool = false) async -> Bool {
         #if DEBUG
         if ProcessInfo.processInfo.arguments.contains("--ui-testing") && !ProcessInfo.processInfo.arguments.contains("--bank-import-test") { return false }
         #endif
+        if bankUpdating && waitForInFlight {
+            return await withCheckedContinuation { bankRefreshWaiters.append($0) }
+        }
         guard !bankUpdating, (!bankMaintenance || finishingImport), !ledger.isDemo, storageHealthy else { return false }
         guard !bankNetwork.isOffline else { requestWasOffline = true; return false }
         guard force || hasBankAccounts || hasPendingBankImport || (!checkedRemoteConnections && isAccountLedger) else { return false }
         let retryInterval: TimeInterval = hasPendingBankImport ? 15 : (lastBankAttemptSucceeded ? 300 : 30)
         guard force || Date().timeIntervalSince(lastBankAttempt ?? .distantPast) >= retryInterval else { return false }
         guard let client = bankClient else { return false }
+        let trace = TenderTrace.begin(.bankSync)
+        var outcome = TenderTraceOutcome.failed
         bankUpdating = true; lastBankAttempt = Date(); lastBankAttemptSucceeded = false
-        defer { bankUpdating = false }
+        defer {
+            bankUpdating = false
+            trace.end(outcome)
+            for waiter in bankRefreshWaiters { waiter.resume(returning: lastBankAttemptSucceeded) }
+            bankRefreshWaiters.removeAll()
+        }
         do {
             var reauthorized = finishingImport
             // Resume a finished login after backgrounding, app termination, or
@@ -317,10 +402,11 @@ final class LedgerStore {
             }
             let connections: BankConnectionsResponse = try await client.call("v1/connections")
             bankConnections = connections.connections; checkedRemoteConnections = true; requestWasOffline = false
-            guard !bankAccessPaused else { bankMessage = "Reconnect your bank to resume automatic updates."; return false }
+            guard !bankAccessPaused else { outcome = .skipped; bankMessage = "Reconnect your bank to resume automatic updates."; return false }
             guard !bankConnections.isEmpty else {
                 bankMessage = hasBankAccounts ? "Your bank needs to be connected again. Saved information may be outdated." : nil
                 lastBankAttemptSucceeded = !hasBankAccounts
+                outcome = lastBankAttemptSucceeded ? .success : .rejected
                 return lastBankAttemptSucceeded
             }
             let result: BankSyncResponse = try await client.call("v1/sync", method: "POST")
@@ -342,9 +428,10 @@ final class LedgerStore {
             bankMessage = messages.isEmpty ? nil : messages.joined(separator: "\n")
             if syncResult.added > 0 { bankImportNotice = syncResult.added == 1 ? "Bank account imported" : "\(syncResult.added) bank accounts imported" }
             lastBankAttemptSucceeded = result.errors.isEmpty && syncResult.unavailable == 0
+            outcome = lastBankAttemptSucceeded ? .success : .failed
             return lastBankAttemptSucceeded
-        } catch is CancellationError { return false }
-        catch BankError.offline { requestWasOffline = true; return false }
+        } catch is CancellationError { outcome = .cancelled; return false }
+        catch BankError.offline { outcome = .offline; requestWasOffline = true; return false }
         catch { bankMessage = error.localizedDescription; return false }
     }
     func resumeBankAccess() {
@@ -352,6 +439,9 @@ final class LedgerStore {
         lastBankAttempt = nil
     }
     func eraseLocalData(bankOnly: Bool) throws {
+        let trace = TenderTrace.begin(.dataErase)
+        var outcome = TenderTraceOutcome.failed
+        defer { trace.end(outcome) }
         guard !bankUpdating, !gmail.busy else { throw BankError.message("Wait for bank/email updates to finish before deleting data.") }
         if !bankOnly { try GmailSubscriptions.clearCredentials() }
         var next = bankOnly ? ledger : Ledger.empty()
@@ -372,6 +462,7 @@ final class LedgerStore {
                 next.groceries[i].checked = false
                 next.groceries[i].remind = false
             }
+            next.clearGroceryBankPurchases()
         }
         try JSONEncoder.tender.encode(try next.validated()).write(to: root.appending(path: "ledger.json"), options: [.atomic, .completeFileProtection])
         ledger = next; bankMessage = nil
@@ -389,6 +480,7 @@ final class LedgerStore {
         if !isAccountLedger { try BankConfiguration.remove() }
         UserDefaults.standard.set(true, forKey: "bankAccessPaused" + bankPreferenceSuffix)
         Task { await refreshReminders() }
+        outcome = .success
     }
     func enableReminders() async -> Bool {
         #if DEBUG
@@ -401,13 +493,17 @@ final class LedgerStore {
         } catch { self.error = "Notification permission couldn’t be requested."; return false }
     }
     func summary(days: Int? = nil) -> String {
+        let now = Date()
         let interval: DateInterval
-        if let days { interval = DateInterval(start: Calendar.current.date(byAdding: .day, value: -(days - 1), to: Calendar.current.startOfDay(for: Date()))!, end: Date()) }
-        else { interval = ledger.month() }
+        if let days { interval = DateInterval(start: Calendar.current.date(byAdding: .day, value: -(days - 1), to: Calendar.current.startOfDay(for: now))!, end: now) }
+        else { interval = DateInterval(start: ledger.month(at: now).start, end: now) }
         let heading = days == nil ? "Monthly summary" : "Last 7 days"
-        var lines = ["Tender — \(heading)", "\(interval.start.formatted(date: .abbreviated, time: .omitted)) – \(min(interval.end, Date()).formatted(date: .abbreviated, time: .omitted))", ledger.isDemo ? "SAMPLE DATA" : "USD · Personal ledger", "", "Spent: \(Money.format(ledger.spent(in: interval)))", "Available balance: \(Money.format(ledger.available)) (recorded bank/manual snapshots, adjusted for recorded expenses)", "Monthly budget: \(Money.format(ledger.monthlyBudget))", "Upcoming 30-day bills: \(Money.format(ledger.upcomingReserve()))", ""]
-        for c in ledger.categories { lines.append("\(c.name): \(Money.format(ledger.spent(category: c.id, in: interval))) spent; monthly allocation \(Money.format(c.limit))") }
-        lines.append("Needs an envelope: \(Money.format(SpendingSummary(entries: ledger.spendingEntries(in: interval)).unassigned))")
+        let plan = ledger.budgetPlan(at: now)
+        let spending = SpendingSummary(entries: ledger.spendingEntries(in: interval))
+        var lines = ["Tender — \(heading)", "\(interval.start.formatted(date: .abbreviated, time: .omitted)) – \(now.formatted(date: .abbreviated, time: .omitted))", ledger.isDemo ? "SAMPLE DATA" : "USD · Personal ledger", "", "Spent: \(Money.format(spending.total))", "Available balance: \(Money.format(ledger.available)) (recorded bank/manual snapshots, adjusted for recorded expenses)", "Monthly budget: \(Money.format(plan.total))", "Upcoming 30-day bills: \(Money.format(ledger.upcomingReserve()))", ""]
+        for c in ledger.categories { lines.append("\(c.name): \(Money.format(spending.categories[c.id] ?? 0)) spent; monthly allocation \(Money.format(plan.allocation(for: c.id)))") }
+        lines.append("Fixed expense payments: \(Money.format(spending.fixed))")
+        lines.append("Needs an envelope: \(Money.format(spending.unassigned))")
         lines.append("\nBased on posted USD bank purchases and recorded expenses. Pending bank entries, transfers and credits are excluded. No account credentials or bill images included.")
         return lines.joined(separator: "\n")
     }
@@ -431,12 +527,20 @@ struct ExportDocument: FileDocument {
 }
 enum ReceiptOCR {
     static func read(_ data: Data) async throws -> String {
-        try await Task.detached(priority: .userInitiated) {
-            let request = VNRecognizeTextRequest()
-            request.recognitionLevel = .accurate
-            request.usesLanguageCorrection = true
-            try VNImageRequestHandler(data: data).perform([request])
-            return (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }.joined(separator: "\n")
-        }.value
+        let trace = TenderTrace.begin(.receiptOCR)
+        do {
+            let text = try await Task.detached(priority: .userInitiated) {
+                let request = VNRecognizeTextRequest()
+                request.recognitionLevel = .accurate
+                request.usesLanguageCorrection = true
+                try VNImageRequestHandler(data: data).perform([request])
+                return (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }.joined(separator: "\n")
+            }.value
+            trace.end()
+            return text
+        } catch {
+            trace.end(.failed)
+            throw error
+        }
     }
 }

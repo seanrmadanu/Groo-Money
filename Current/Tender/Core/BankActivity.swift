@@ -11,6 +11,8 @@ public struct BankTransaction: Codable, Equatable, Identifiable, Sendable {
     public var pending: Bool
     public var category: String
     public var isTransfer: Bool
+    public var merchantLogoURL: String? = nil
+    var logoURL: URL? { MerchantBrand.logoURL(merchantLogoURL) }
     public var purchaseDate: Date? {
         let parts = date.split(separator: "-")
         guard parts.count == 3, let year = Int(parts[0]), let month = Int(parts[1]), let day = Int(parts[2]),
@@ -22,7 +24,8 @@ public struct BankTransaction: Codable, Equatable, Identifiable, Sendable {
               calendar.component(.day, from: parsed) == day else { return nil }
         return parsed
     }
-    public var canRecord: Bool { !pending && !isTransfer && currency == "USD" && amountCents > 0 && purchaseDate != nil }
+    var canLinkAsFixedPayment: Bool { currency == "USD" && amountCents > 0 && purchaseDate != nil }
+    public var canRecord: Bool { !pending && !isTransfer && canLinkAsFixedPayment }
 }
 public struct BankTransactionDetails: Codable, Equatable, Sendable {
     public var note: String = ""
@@ -44,6 +47,7 @@ public struct SubscriptionSuggestion: Identifiable, Sendable {
     public var cycle: BillingCycle
     public var nextDue: Date
     public var occurrences: Int
+    var logoURL: URL? = nil
 }
 extension Ledger {
     public func currentBankTransactionID(_ id: String) -> String {
@@ -52,11 +56,12 @@ extension Ledger {
     public mutating func saveBankTransactionDetails(_ details: BankTransactionDetails, for id: String) throws {
         let currentID = currentBankTransactionID(id)
         guard (bankActivity ?? []).flatMap(\.transactions).contains(where: { $0.id == currentID }) else { throw LedgerError.invalidExpense }
-        if bankTransactionDetails == nil { bankTransactionDetails = [:] }
+        var next = self
+        if next.bankTransactionDetails == nil { next.bankTransactionDetails = [:] }
         var preserved = details
         if preserved.assistantLastEdit == nil { preserved.assistantLastEdit = bankTransactionDetails?[currentID]?.assistantLastEdit }
-        bankTransactionDetails?[currentID] = preserved
-        _ = try validated()
+        next.bankTransactionDetails?[currentID] = preserved
+        self = try next.validated()
     }
     public mutating func receiveBankActivity(_ items: [BankActivityItem]) throws {
         let deletedCardIDs = Set((archivedCards ?? []).map(\.id))
@@ -81,35 +86,79 @@ extension Ledger {
         }
         let refreshedPrefixes = items.map { "production:" + $0.id + ":" }
         let byID = Dictionary(uniqueKeysWithValues: incoming.map { ($0.id, $0) })
+        let replacements = Dictionary(grouping: incoming.filter { !$0.pending && $0.pendingID != nil }, by: { $0.pendingID! })
+        var linkedIDs = Set(expenses.compactMap(\.bankTransactionID) + (archivedItems?.expenses ?? []).compactMap { $0.expense.bankTransactionID })
+        let accountKeys = Dictionary(uniqueKeysWithValues: accounts.compactMap { account in account.bankAccountKey.map { (account.id, $0) } })
         // Only entries explicitly created from bank imports follow bank corrections.
         // User-entered expenses matched to imports retain the user's reviewed values.
-        for i in expenses.indices.reversed() where expenses[i].importedFromBank == true {
+        for i in expenses.indices.reversed() where expenses[i].importedFromBank == true || expenses[i].bankPaymentPending == true {
             guard let id = expenses[i].bankTransactionID, refreshedPrefixes.contains(where: { id.hasPrefix($0) }) else { continue }
-            guard let t = byID[id], t.canRecord else {
+            let key = accountKeys[expenses[i].accountID]
+            if expenses[i].bankPaymentPending == true {
+                let posted = (replacements[id] ?? []).filter { $0.accountKey == key && $0.canLinkAsFixedPayment }
+                if posted.count == 1, linkedIDs.insert(posted[0].id).inserted {
+                    expenses[i].bankTransactionID = posted[0].id
+                }
+            }
+            let t = byID[expenses[i].bankTransactionID ?? id]
+            guard expenses[i].importedFromBank == true else {
+                if let t, t.accountKey == key, t.canLinkAsFixedPayment {
+                    if !t.pending { expenses[i].bankPaymentPending = nil }
+                } else {
+                    expenses[i].bankPaymentPending = nil
+                    expenses[i].bankTransactionID = nil
+                }
+                continue
+            }
+            let fixedPayment = expenses[i].fixedExpenseID != nil
+            guard let t, t.accountKey == key, t.canRecord || (fixedPayment && t.canLinkAsFixedPayment), let date = t.purchaseDate else {
                 // Keep a linked grocery plan consistent when a bank correction
                 // removes the purchase. Imported expenses never deducted cash.
                 removeExpense(id: expenses[i].id); continue
             }
+            let changedMonth = MonthlyBudgetPlan.key(for: expenses[i].date) != MonthlyBudgetPlan.key(for: date)
+            let keepLinkedMonth = fixedPayment && (expenses[i].bankPaymentPending != nil || t.pending)
+            if !changedMonth || !keepLinkedMonth {
+                if let fixedID = expenses[i].fixedExpenseID, changedMonth,
+                   !fixedExpenses(at: date).contains(where: { $0.id == fixedID }) {
+                    expenses[i].fixedExpenseID = nil
+                }
+                expenses[i].date = date
+            }
+            if t.pending || expenses[i].bankPaymentPending != nil { expenses[i].bankPaymentPending = t.pending }
             expenses[i].amount = t.amountCents
-            expenses[i].date = t.purchaseDate!
             expenses[i].merchant = t.merchant
         }
         let incomingIDs = Set(items.map(\.id))
+        if groceries.contains(where: { $0.bankPurchaseID != nil }) {
+            let previousIDs = Set((bankActivity ?? []).filter { incomingIDs.contains($0.id) }.flatMap(\.transactions).map(\.id))
+            reconcileGroceryBankPurchases(incoming: byID, previousIDs: previousIDs)
+        }
         bankActivity = (bankActivity ?? []).filter { !incomingIDs.contains($0.id) } + items
     }
     public mutating func recordBankPurchase(_ transaction: BankTransaction, categoryID: UUID, matching expenseID: UUID? = nil) throws {
-        guard transaction.canRecord,
+        try recordBankDebit(transaction, categoryID: categoryID, matching: expenseID)
+    }
+    mutating func recordBankDebit(_ transaction: BankTransaction, categoryID: UUID, matching expenseID: UUID? = nil, fixedExpenseID: UUID? = nil) throws {
+        guard (fixedExpenseID == nil ? transaction.canRecord : transaction.canLinkAsFixedPayment),
+              categories.contains(where: { $0.id == categoryID }),
               !(expenses.contains { $0.bankTransactionID == transaction.id }),
               let account = accounts.first(where: { $0.bankAccountKey == transaction.accountKey }),
-              bankActivity?.flatMap(\.transactions).contains(transaction) == true else { throw LedgerError.invalidExpense }
+              let current = bankActivity?.lazy.flatMap(\.transactions).first(where: { $0.id == transaction.id }) else { throw LedgerError.invalidExpense }
+        var requested = transaction
+        requested.merchantLogoURL = current.merchantLogoURL
+        guard requested == current else { throw LedgerError.invalidExpense }
         if let expenseID {
             guard let i = expenses.firstIndex(where: { $0.id == expenseID }), expenses[i].bankTransactionID == nil,
                   expenses[i].accountID == account.id, expenses[i].amount == transaction.amountCents else { throw LedgerError.invalidExpense }
             expenses[i].bankTransactionID = transaction.id
             expenses[i].categoryID = categoryID
+            if let fixedExpenseID { expenses[i].fixedExpenseID = fixedExpenseID }
+            if transaction.pending { expenses[i].bankPaymentPending = true }
         } else {
             try record(Expense(merchant: transaction.merchant, amount: transaction.amountCents, categoryID: categoryID,
-                accountID: account.id, date: transaction.purchaseDate!, bankTransactionID: transaction.id, importedFromBank: true), deductFromBalance: false)
+                accountID: account.id, date: transaction.purchaseDate!, bankTransactionID: transaction.id, importedFromBank: true,
+                bankPaymentPending: transaction.pending ? true : nil, fixedExpenseID: fixedExpenseID), deductFromBalance: false)
         }
     }
     public var subscriptionSuggestions: [SubscriptionSuggestion] {
@@ -120,7 +169,7 @@ extension Ledger {
         dateFormatter.calendar = Calendar(identifier: .gregorian)
         dateFormatter.locale = Locale(identifier: "en_US_POSIX")
         dateFormatter.dateFormat = "yyyy-MM-dd"
-        for expense in expenses where expense.bankTransactionID.map({ !bankIDs.contains($0) }) ?? true {
+        for expense in expenses where expense.bankPaymentPending != true && (expense.bankTransactionID.map({ !bankIDs.contains($0) }) ?? true) {
             guard let account = accounts.first(where: { $0.id == expense.accountID }) else { continue }
             let key = account.bankAccountKey ?? account.id.uuidString
             // An unlinked manual receipt may already represent the same bank charge.
@@ -155,13 +204,14 @@ extension Ledger {
                 guard next > bill.nextDue else { break }
                 bill.nextDue = next
             }
-            return SubscriptionSuggestion(id: key, merchant: last.merchant, amount: last.amountCents, cycle: cycle, nextDue: bill.nextDue, occurrences: recent.count)
+            let logo = MerchantBrand.index(ordered)[normalizedMerchant(last.merchant)]
+            return SubscriptionSuggestion(id: key, merchant: last.merchant, amount: last.amountCents, cycle: cycle, nextDue: bill.nextDue, occurrences: recent.count, logoURL: logo)
         }.sorted { $0.nextDue < $1.nextDue }
     }
 }
 
 private func normalizedMerchant(_ name: String) -> String {
-    name.lowercased().components(separatedBy: CharacterSet.alphanumerics.inverted).filter { !$0.isEmpty }.joined(separator: " ")
+    MerchantBrand.key(name)
 }
 
 // A matching merchant is evidence to review, not proof of a subscription or cancellation failure.

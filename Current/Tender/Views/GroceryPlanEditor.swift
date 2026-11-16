@@ -10,26 +10,34 @@ struct GroceryPlanEditor: View {
     @State private var date = Date()
     @State private var remind = false
     @State private var saving = false
+    @State private var dictatingName = false
     private var valid: Bool {
         !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
         (!remind || date.addingTimeInterval(-3600) > Date())
     }
     var body: some View {
         Form {
-            Section("Shopping plan") {
-                TenderField("Item name", text: $name)
+            Section {
+                HStack {
+                    TenderField("Item name", text: $name)
+                    Button { dictatingName = true } label: {
+                        Image(systemName: "mic").frame(width: 44, height: 44)
+                    }.buttonStyle(.borderless).accessibilityLabel("Dictate item name")
+                }
                 TenderField("Store (optional)", text: $shop).accessibilityIdentifier("plan-store")
                 Stepper("Quantity: \(quantity)", value: $quantity, in: 1...999)
                 DatePicker("When", selection: $date)
                 Toggle("Remind me one hour before", isOn: $remind)
                 if remind {
-                    Text("Reminder: \(date.addingTimeInterval(-3600).formatted(date: .abbreviated, time: .shortened))")
                     if date.addingTimeInterval(-3600) <= Date() {
                         Text("Choose a time more than an hour ahead, or turn the reminder off.").foregroundStyle(Ink.warning)
                     }
                 }
             }
         }.paperForm().navigationTitle("Edit Shopping Plan")
+            .sheet(isPresented: $dictatingName) {
+                NavigationStack { ItemDictationView(vocabulary: store.ledger.itemDictationVocabulary(current: name)) { name = $0 } }
+            }
             .onAppear { name = item.name; shop = item.storeName ?? ""; quantity = item.quantity; date = item.plannedAt ?? Date(); remind = item.remind == true }
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }

@@ -1,3 +1,9 @@
+## Unit/performance audit — completed November 10, 2026
+
+Use [the final audit report](Tender-Test-Results-2026-11-09.md), [master feature checklist](Tender-Feature-Checklist.md) and [workflow acceptance checklist](Tender-Workflow-Test-Checklist.md) for current evidence. The audit passed 174 core, 309 backend and 68 simulator service tests (551 total) and measured 57 synthetic performance cases. It fixed duplicate/invalid-write, first-sync/reorder, server boolean/date validation and quadratic report-matching defects with regression tests. Core line coverage is 95.82%; directly instrumented backend modules are 99.20%; overall app coverage in the service-only run is 17.07%, so full UI/live-service coverage remains open.
+
+All changes remain local. No deployment, physical-phone installation, personal-ledger mutation, commit or push occurred. Current source version/build remains 0.1.0 (10). Local evidence is retained under `Current/build/test-audit-2026-11-09/`; final native result bundle is `service-final-verified-2026-11-10.xcresult`. Build service tests with local ad-hoc simulator signing and temporary derived data; Documents build metadata can cause signing failure. The prior October notes below are historical.
+
 ## v4.5.1 — Google account login configuration (October 23, 2026)
 
 Integrated the updated user-supplied GoogleService-Info (1).plist into Current/Tender/GoogleService-Info.plist for Firebase project tender-84bd7. Added its matching reversed client callback scheme in Info.plist, retaining the separate Gmail OAuth client and tender shortcut scheme. The existing Google OAuth-to-Firebase flow now passes its configuration gate. No authentication logic or user data changed.

@@ -26,7 +26,8 @@ import Foundation
         }
         if route == "v1/sync", ProcessInfo.processInfo.arguments.contains("--wallet-test") {
             var accounts = object["accounts"] as? [[String: Any]] ?? []
-            accounts.append(["id": "fixture-savings", "name": "Savings", "institutionName": "Other Bank", "mask": "9876", "currency": "USD", "availableCents": 20000, "currentCents": 20000, "retrievedAt": date, "itemID": "fixture-item"])
+            if !accounts.isEmpty { accounts[0]["institutionPrimaryColor"] = "#1756A9" }
+            accounts.append(["id": "fixture-savings", "name": "Savings", "institutionName": "Other Bank", "mask": "9876", "currency": "USD", "availableCents": 20000, "currentCents": 20000, "retrievedAt": date, "itemID": "fixture-item", "institutionPrimaryColor": "#E9AC36"])
             object["accounts"] = accounts
             func charge(_ id: String, _ account: String, _ merchant: String, _ day: String) -> [String: Any] {
                 ["id": "production:fixture-item:" + id, "accountKey": "production:" + account, "merchant": merchant, "amountCents": 450, "currency": "USD", "date": day, "pending": false, "category": "FOOD_AND_DRINK", "isTransfer": false]

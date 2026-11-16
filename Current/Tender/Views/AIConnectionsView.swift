@@ -34,9 +34,8 @@ struct AIConnectionsView: View {
             #endif
             Section {
                 Label(store.cloudState.enabled ? "Cloud sync is on" : "Stored on this phone", systemImage: store.cloudState.enabled ? "checkmark.icloud" : "iphone")
-                Text("Connect Tender to ChatGPT to manage purchases, groceries, subscriptions, budgets, reports, your profile, preferences and Archive from your conversations. Changes save immediately and show the assistant’s logo. Edit or delete them in Tender.").font(.subheadline)
+                Text("Connect an assistant to Tender to manage purchases, groceries, subscriptions, budgets and Archive, or read spending reports. Changes save immediately and show the assistant’s logo. For Settings, your assistant can show you the steps to follow in Tender.").font(.subheadline)
                 if store.cloudState.enabled {
-                    Button("Sync now", systemImage: "arrow.triangle.2.circlepath") { Task { await store.synchronizeCloud(); await refreshConnections() } }.accessibilityIdentifier("ai-sync-now")
                     Button("Disconnect all AI access", role: .destructive) { Task { await store.disconnectAllAI(); await refreshConnections() } }
                 } else {
                     Button("Enable AI Connections", systemImage: "icloud") { enable = true }.disabled(!configured || !store.canConnectAI).accessibilityIdentifier("ai-enable")
@@ -93,6 +92,10 @@ struct AIConnectionsView: View {
         }.paperForm().navigationTitle("AI Connections").navigationBarTitleDisplayMode(.inline)
             .disabled(store.cloudBusy)
             .task { await refresh(); await openPending() }
+            .refreshable {
+                await refresh()
+                await store.refreshScreen(.ledger)
+            }
             .onChange(of: store.pendingAIAuthorization) { _, _ in Task { await openPending() } }
             .confirmationDialog("Enable cloud connections?", isPresented: $enable, titleVisibility: .visible) {
                 Button("Enable and sync this account") { Task { await store.synchronizeCloud(enabling: true); await refreshConnections() } }.accessibilityIdentifier("ai-confirm-enable")
@@ -140,8 +143,8 @@ private struct AIConnectionApproval: View {
                 if let domain = request.clientDomain { LabeledContent("Published identity", value: domain) }
                 else { Text("The client name is self-reported. Approve only the connection you just started at the return address above.").font(.footnote) }
                 Text("Sharing as \(auth.email)").font(.footnote)
-                Text(request.scopes.contains("ledger.write") ? "Can read and immediately update supported app information, including purchases, groceries, recurring payments, budgets, profile, preferences and Archive. Those items show the connection’s source badge and use normal edit/delete controls." : "Can read the account balances, budgets and purchases you ask about.")
-                Text("Bank access is limited to bank names and balances. Cannot retrieve account/card numbers or credentials, send payments, reset Tender or delete all data. Camera/photos, sign-in and system permissions stay in Tender.").font(.footnote)
+                Text(request.scopes.contains("ledger.write") ? "Can read and immediately update supported purchases, groceries, recurring payments, budgets and Archive items. Changes show the connection’s source badge." : "Can read the account balances, budgets and purchases you ask about.")
+                Text("You make Settings changes in Tender. Your assistant can guide you through the steps. Bank access is limited to bank names and balances. You handle payments, sign-in, permissions, photos, reset and data deletion yourself.").font(.footnote)
             }
             if approved {
                 Section { Text("Approved. Return to the original ChatGPT or Claude sign-in window to finish connecting."); Button("Done") { dismiss() } }

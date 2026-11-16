@@ -57,6 +57,7 @@ public struct Expense: Identifiable, Codable, Equatable, Sendable {
     public var receipt: ReceiptDetails? = nil
     public var bankTransactionID: String? = nil
     public var importedFromBank: Bool? = nil
+    public var bankPaymentPending: Bool? = nil
     public var fixedExpenseID: UUID? = nil
     public var assistantOrigin: AssistantOrigin? = nil
     public var assistantLastEdit: AssistantOrigin? = nil
@@ -74,6 +75,7 @@ public struct RecurringBill: Identifiable, Codable, Equatable, Sendable {
     public var cancelledAt: Date? = nil
     public var trialEndsAt: Date? = nil
     public var renewalAmountUnknown: Bool? = nil
+    public var reminderLeadDays: Int? = nil
     public var source: String? = nil
     public var sourceMailbox: String? = nil
     public var sourceEvidenceID: String? = nil
@@ -83,6 +85,18 @@ public struct RecurringBill: Identifiable, Codable, Equatable, Sendable {
     public var monthlyEquivalent: Int64 {
         switch cycle { case .monthly: amount; case .yearly: (amount + 6) / 12; case .weekly: (amount * 52 + 6) / 12 }
     }
+    public var defaultReminderLeadDays: Int { trialEndsAt == nil ? 1 : 3 }
+
+    public func reminderDate(calendar: Calendar = .current) -> Date? {
+        Self.reminderDate(before: trialEndsAt ?? nextDue, leadDays: reminderLeadDays ?? defaultReminderLeadDays, calendar: calendar)
+    }
+
+    static func reminderDate(before due: Date, leadDays: Int, calendar: Calendar = .current) -> Date? {
+        let lead = min(30, max(1, leadDays))
+        guard let day = calendar.date(byAdding: .day, value: -lead, to: due) else { return nil }
+        return calendar.date(bySettingHour: 9, minute: 0, second: 0, of: day)
+    }
+
     public func advanced(calendar: Calendar = .current) -> Date {
         if cycle == .weekly { return calendar.date(byAdding: .day, value: 7, to: nextDue) ?? nextDue }
         let component: Calendar.Component = cycle == .monthly ? .month : .year
@@ -114,6 +128,8 @@ public struct GroceryItem: Identifiable, Codable, Equatable, Sendable {
     public var remind: Bool? = nil
     public var purchasedAt: Date? = nil
     public var expenseID: UUID? = nil
+    public var bankPurchaseID: String? = nil
+    public var groceryReceiptKey: String? = nil
     public var assistantOrigin: AssistantOrigin? = nil
     public var assistantLastEdit: AssistantOrigin? = nil
     public var estimatedUnitPrice: Int64? {
@@ -165,7 +181,9 @@ public struct Ledger: Codable, Equatable, Sendable {
     public var accounts: [Account] = []
     public var primaryAccountID: UUID? = nil
     public var monthlyAllocation: Int64? = nil
+    public var monthlyBudgetPlans: [String: MonthlyBudgetPlan]? = nil
     public var fixedExpenses: [FixedExpense]? = nil
+    public var monthlyFixedExpenses: [String: [FixedExpense]]? = nil
     public var profilePhoto: ProfilePhoto? = nil
     public var profileName: String? = nil
     public var profileFrameSize: Double? = nil
@@ -263,7 +281,8 @@ public struct Ledger: Codable, Equatable, Sendable {
         expenses.append(expense)
         for link in saved.groceryLinks {
             if let i = groceries.firstIndex(where: { $0.id == link.id && $0.expenseID == nil }) {
-                groceries[i].expenseID = id; groceries[i].purchasedAt = link.purchasedAt; groceries[i].checked = link.checked
+                groceries[i].expenseID = id
+                if groceries[i].bankPurchaseID == nil { groceries[i].purchasedAt = link.purchasedAt; groceries[i].checked = link.checked }
             }
         }
         archivedItems?.expenses.removeAll { $0.id == id }
@@ -285,7 +304,13 @@ public struct Ledger: Codable, Equatable, Sendable {
     }
     public mutating func restoreGrocery(_ id: UUID) {
         guard var item = archivedItems?.groceries.first(where: { $0.id == id }), !groceries.contains(where: { $0.id == id }) else { return }
-        if let expenseID = item.expenseID, !expenses.contains(where: { $0.id == expenseID }) { item.expenseID = nil; item.purchasedAt = nil; item.checked = false }
+        if let expenseID = item.expenseID, !expenses.contains(where: { $0.id == expenseID }) {
+            item.expenseID = nil
+            if item.bankPurchaseID == nil { item.purchasedAt = nil; item.checked = false }
+        }
+        if let bankID = item.bankPurchaseID, groceryBankPurchase(id: bankID) == nil {
+            item.removeBankPurchase(manualDate: expenses.first { $0.id == item.expenseID }?.date)
+        }
         groceries.append(item); archivedItems?.groceries.removeAll { $0.id == id }
     }
     public mutating func archiveCardAndHistory(_ id: UUID) {
@@ -300,12 +325,13 @@ public struct Ledger: Codable, Equatable, Sendable {
         let transactionIDs = Set(items.flatMap(\.transactions).map(\.id) + purchases.compactMap(\.bankTransactionID))
         let bills = recurring.filter { bill in key.map { bill.bankSuggestionID?.hasPrefix($0 + ":") == true } ?? false }
         let billIDs = Set(bills.map(\.id))
-        let relatedGroceries = groceries.filter { $0.expenseID.map(purchaseIDs.contains) == true }
+        let relatedGroceries = groceries.filter { $0.expenseID.map(purchaseIDs.contains) == true || $0.bankPurchaseID.map(transactionIDs.contains) == true }
+        let relatedGroceryIDs = Set(relatedGroceries.map(\.id))
         if archivedCards == nil { archivedCards = [] }
         archivedCards?.append(ArchivedCardHistory(id: id, expenses: purchases, bankItems: items,
             details: (bankTransactionDetails ?? [:]).filter { transactionIDs.contains($0.key) }, groceries: relatedGroceries, recurring: bills))
         expenses.removeAll { purchaseIDs.contains($0.id) }
-        groceries.removeAll { $0.expenseID.map(purchaseIDs.contains) == true }
+        groceries.removeAll { relatedGroceryIDs.contains($0.id) }
         recurring.removeAll { billIDs.contains($0.id) }
         if bankActivity != nil { for j in bankActivity!.indices { bankActivity![j].transactions.removeAll { $0.accountKey == key } } }
         for transactionID in transactionIDs { bankTransactionDetails?.removeValue(forKey: transactionID) }
@@ -347,28 +373,68 @@ public struct Ledger: Codable, Equatable, Sendable {
         // Historical deductions must not refund an inactive balance later.
         accounts[i].balanceRevision = UUID()
     }
-    public var allocatedToEnvelopes: Int64 { categories.reduce(0) { $0 + $1.limit } }
-    public var monthlyBudget: Int64 { monthlyAllocation ?? allocatedToEnvelopes }
+    private var legacyEnvelopeTotal: Int64 { categories.reduce(0) { $0 + $1.limit } }
+    public var allocatedToEnvelopes: Int64 { allocatedToEnvelopes(in: budgetPlan(at: Date())) }
+    public var monthlyBudget: Int64 { budgetPlan(at: Date()).total }
     public var unallocatedBudget: Int64 { monthlyBudget - allocatedToEnvelopes }
+
+    public func budgetPlan(at date: Date, now: Date = Date()) -> MonthlyBudgetPlan {
+        let key = MonthlyBudgetPlan.key(for: date)
+        if let plan = monthlyBudgetPlans?[key] { return plan }
+        guard key <= MonthlyBudgetPlan.key(for: now) else { return MonthlyBudgetPlan(total: 0) }
+        return MonthlyBudgetPlan(total: monthlyAllocation ?? legacyEnvelopeTotal,
+                                 envelopeAllocations: Dictionary(uniqueKeysWithValues: categories.map { ($0.id.uuidString, $0.limit) }))
+    }
+
+    public func allocatedToEnvelopes(in plan: MonthlyBudgetPlan) -> Int64 {
+        categories.reduce(0) { $0 + plan.allocation(for: $1.id) }
+    }
+
+    public func budgetPlanFundingLimit(for month: Date, now: Date = Date()) -> Int64? {
+        MonthlyBudgetPlan.calendar.isDate(month, equalTo: now, toGranularity: .month) ? budgetCapacity(at: now) : nil
+    }
+
     @discardableResult public mutating func initializeMonthlyAllocationIfNeeded() -> Bool {
         guard monthlyAllocation == nil else { return false }
-        monthlyAllocation = allocatedToEnvelopes
+        monthlyAllocation = legacyEnvelopeTotal
         return true
     }
     public mutating func setMonthlyAllocations(_ amounts: [UUID: Int64], total: Int64? = nil) throws {
-        let budget = total ?? monthlyBudget
-        guard Set(amounts.keys) == Set(categories.map(\.id)),
-              amounts.values.allSatisfy({ $0 >= 0 && $0 <= 99_999_999_999 }),
-              budget >= 0 && budget <= 9_999_999_999_900 else { throw LedgerError.invalidBackup }
-        guard budget <= budgetCapacity(), amounts.values.reduce(0, +) <= budget else { throw LedgerError.budgetUnavailable }
+        let now = Date()
+        let budget = total ?? budgetPlan(at: now, now: now).total
+        if monthlyBudgetPlans?[MonthlyBudgetPlan.key(for: now)] != nil {
+            try setMonthlyAllocations(amounts, total: budget, for: now, now: now)
+            return
+        }
+        try validateAllocations(amounts, total: budget, fundingLimit: budgetCapacity(at: now))
         monthlyAllocation = budget
         for i in categories.indices { categories[i].limit = amounts[categories[i].id]! }
+    }
+
+    public mutating func setMonthlyAllocations(_ amounts: [UUID: Int64], total: Int64, for month: Date, now: Date = Date()) throws {
+        let key = MonthlyBudgetPlan.key(for: month)
+        try validateAllocations(amounts, total: total, fundingLimit: budgetPlanFundingLimit(for: month, now: now))
+        var plan = monthlyBudgetPlans?[key] ?? MonthlyBudgetPlan(total: total)
+        plan.total = total
+        // Keep archived envelopes' amounts available if the envelope is restored.
+        for (id, amount) in amounts { plan.envelopeAllocations[id.uuidString] = amount == 0 ? nil : amount }
+        if monthlyBudgetPlans == nil { monthlyBudgetPlans = [:] }
+        monthlyBudgetPlans?[key] = plan
+    }
+
+    private func validateAllocations(_ amounts: [UUID: Int64], total: Int64, fundingLimit: Int64?) throws {
+        guard Set(amounts.keys) == Set(categories.map(\.id)),
+              amounts.values.allSatisfy({ $0 >= 0 && $0 <= 99_999_999_999 }),
+              total >= 0 && total <= 9_999_999_999_900 else { throw LedgerError.invalidBackup }
+        guard total <= (fundingLimit ?? total), amounts.values.reduce(0, +) <= total else { throw LedgerError.budgetUnavailable }
     }
     public func spent(category: UUID? = nil, in interval: DateInterval) -> Int64 {
         spendingEntries(in: interval).filter { category == nil || $0.categoryID == category }.reduce(0) { $0 + $1.amount }
     }
     public func month(at date: Date = Date(), calendar: Calendar = .current) -> DateInterval { calendar.dateInterval(of: .month, for: date)! }
-    public func remaining(_ category: BudgetCategory, at date: Date = Date()) -> Int64 { category.limit - envelopeSpent(category: category.id, in: month(at: date)) }
+    public func remaining(_ category: BudgetCategory, at date: Date = Date()) -> Int64 {
+        budgetPlan(at: date).allocation(for: category.id) - envelopeSpent(category: category.id, in: month(at: date, calendar: MonthlyBudgetPlan.calendar))
+    }
     public func upcomingReserve(at date: Date = Date(), calendar: Calendar = .current) -> Int64 {
         let end = calendar.date(byAdding: .day, value: 30, to: calendar.startOfDay(for: date))!
         return activeRecurring.reduce(0) { total, bill in
@@ -402,6 +468,7 @@ public struct Ledger: Codable, Equatable, Sendable {
     }
     public mutating func record(_ expense: Expense, deductFromBalance: Bool = true) throws {
         guard expense.amount > 0, expense.amount <= 99_999_999_999,
+              !expenses.contains(where: { $0.id == expense.id || (expense.bankTransactionID != nil && $0.bankTransactionID == expense.bankTransactionID) }),
               !expense.merchant.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
               categories.contains(where: { $0.id == expense.categoryID }),
               let index = accounts.firstIndex(where: { $0.id == expense.accountID && $0.isArchived != true }) else { throw LedgerError.invalidExpense }
@@ -410,13 +477,18 @@ public struct Ledger: Codable, Equatable, Sendable {
         var saved = expense
         saved.balanceAppliedAt = deductFromBalance ? Date() : nil
         saved.balanceRevision = accounts[index].balanceRevision
-        expenses.append(saved)
-        if deductFromBalance { accounts[index].available -= expense.amount; accounts[index].updated = Date() }
+        var next = self
+        next.expenses.append(saved)
+        if deductFromBalance { next.accounts[index].available -= expense.amount; next.accounts[index].updated = Date() }
+        self = try next.validated()
     }
     public mutating func removeExpense(id: UUID) {
         guard let i = expenses.firstIndex(where: { $0.id == id }) else { return }
         let removed = expenses.remove(at: i)
-        for j in groceries.indices where groceries[j].expenseID == id { groceries[j].expenseID = nil; groceries[j].purchasedAt = nil; groceries[j].checked = false }
+        for j in groceries.indices where groceries[j].expenseID == id {
+            groceries[j].expenseID = nil
+            if groceries[j].bankPurchaseID == nil { groceries[j].purchasedAt = nil; groceries[j].checked = false }
+        }
         guard removed.balanceAppliedAt != nil,
               let a = accounts.firstIndex(where: { $0.id == removed.accountID }),
               accounts[a].balanceRevision == removed.balanceRevision else { return }
@@ -431,12 +503,20 @@ public struct Ledger: Codable, Equatable, Sendable {
         accounts[i].balanceRevision = UUID()
     }
     public func validated() throws -> Ledger {
-        if let fixedExpenses {
-            guard fixedExpenses.count <= 1000, Set(fixedExpenses.map(\.id)).count == fixedExpenses.count,
-                  fixedExpenses.allSatisfy({ !$0.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && $0.name.count <= 80 && $0.name.rangeOfCharacter(from: .controlCharacters) == nil && $0.amount > 0 && $0.amount <= 99_999_999_999 }) else { throw LedgerError.invalidBackup }
-        }
+        guard Self.validFixedExpenses(fixedExpenses ?? []), (monthlyFixedExpenses ?? [:]).allSatisfy({ key, values in
+            MonthlyBudgetPlan.validKey(key) && Self.validFixedExpenses(values)
+        }) else { throw LedgerError.invalidBackup }
         if let budget = monthlyAllocation {
             guard budget >= 0 && budget <= 9_999_999_999_900 else { throw LedgerError.invalidBackup }
+        }
+        if let monthlyBudgetPlans {
+            guard monthlyBudgetPlans.allSatisfy({ key, plan in
+                MonthlyBudgetPlan.validKey(key) &&
+                    (0...9_999_999_999_900).contains(plan.total) &&
+                    plan.envelopeAllocations.allSatisfy { id, amount in
+                        UUID(uuidString: id)?.uuidString == id && (0...99_999_999_999).contains(amount)
+                    }
+            }) else { throw LedgerError.invalidBackup }
         }
         if let size = profileFrameSize {
             guard size.isFinite, (40...160).contains(size) else { throw LedgerError.invalidBackup }
@@ -499,7 +579,7 @@ public struct Ledger: Codable, Equatable, Sendable {
               accounts.allSatisfy({ absSafe($0.available) <= 99_999_999_999 }),
               expenses.allSatisfy({ e in e.amount > 0 && e.amount <= 99_999_999_999 && categories.contains(where: { $0.id == e.categoryID }) && accounts.contains(where: { $0.id == e.accountID }) && safeAttachment(e.attachment) }),
               recurring.allSatisfy({ bill in (bill.amount > 0 || (bill.amount == 0 && bill.renewalAmountUnknown == true && bill.trialEndsAt != nil)) && bill.amount <= 99_999_999_999 && categories.contains(where: { $0.id == bill.categoryID }) }),
-              groceries.allSatisfy({ $0.quantity > 0 && $0.quantity <= 999 && $0.observations.count <= 10_000 && $0.observations.allSatisfy({ $0.price > 0 && $0.price <= 99_999_999_999 && safeAttachment($0.photo) }) }) else { throw LedgerError.invalidBackup }
+              groceries.allSatisfy({ $0.hasValidBankPurchaseLink && $0.quantity > 0 && $0.quantity <= 999 && $0.observations.count <= 10_000 && $0.observations.allSatisfy({ $0.price > 0 && $0.price <= 99_999_999_999 && safeAttachment($0.photo) }) }) else { throw LedgerError.invalidBackup }
         return self
     }
 }

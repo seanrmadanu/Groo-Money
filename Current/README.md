@@ -1,6 +1,14 @@
+## Current development and workflow tests — November 9, 2026
+
+Use the [master feature checklist](../Tender-Feature-Checklist.md), [current development status and 38 user workflows](../Tender-Development-Status.md), [matching test checklist](../Tender-Workflow-Test-Checklist.md) and [unit/performance results](../Tender-Test-Results-2026-11-09.md). Expanded core/backend checks passed 174/174 and 309/309; the audit also includes native simulator service tests and 57 performance cases. Manual/device acceptance remains individually unchecked; the source version is 0.1.0 (10). Older notes below preserve development history.
+
+## Live Debug dashboard
+
+Double-click **Open-Tender-Trace.command** once on your Mac, then open Tender’s Debug build normally on your paired iPhone. The dashboard reads Tender’s saved trace and resumes automatically after the app closes, opens again, or the device reconnects. Keep the launcher window running for the duration of the capture. For a simulator, run `python3 scripts/tender-trace.py --simulator --open`.
+
 ## AI connections — November 2, 2026
 
-Settings → AI Connections adds opt-in cloud sync and separate ChatGPT/Claude authorization. The 19 tools cover purchases, groceries/prices, recurring subscriptions, spending reports, profile/preferences, offline accounts, funded envelopes and Archive/restore. Changes save immediately. Linked bank names/balances are available; private bank identifiers, credentials and bank connection controls are excluded. Reset/delete-all remain user-operated. Source badges stay with items through ordinary editing, deletion to Archive and restoration. No special Undo is added. Receipt/profile-photo files remain on the device.
+Settings → AI Connections adds opt-in cloud sync and separate ChatGPT/Claude authorization. The MCP tools cover purchases, groceries/prices, recurring subscriptions, spending reports, offline accounts, funded envelopes and Archive/restore. Settings guidance gives the user steps to follow on the iPhone. Changes save immediately. Linked bank names/balances are available; private bank identifiers, credentials and bank connection controls are excluded. Reset/delete-all remain user-operated. Source badges stay with items through ordinary editing, deletion to Archive and restoration. No special Undo is added. Receipt/profile-photo files remain on the device.
 
 The dedicated Cloudflare service is separate from the bank bridge. Real AI accounts are not automatically connected: enable sharing and approve each connection in Tender. See [setup, security, operations and verification limits](docs/ai-connections.md).
 
@@ -63,13 +71,21 @@ For this personal installation, the user approved clearing all old entries. The 
 
 Double-click **Set up Cloudflare Plaid.command** to enter your Plaid Production keys privately on this Mac and upload them to your deployed Cloudflare Worker. The browser flow works with the free Apple Personal Team; no native Universal Link setup is required for this path. See [bank setup](docs/bank-connect.md).
 
+## Voice and Siri
+
+Tap the waveform on Home or choose **Voice Mode** in Quick Actions. Speak or type a command and review the result before saving. Try “Add two oat milks to groceries,” “I spent $12.50 at Costco,” “Set Groceries budget to $100,” or “Link Zelle to Landlord to Rent.” Payment linking requires one matching payment in the selected bill's account or across active accounts for the current month.
+
+Say “Run a command in Tender” and give Siri the command when prompted, or say “Open Groceries in Tender.” Siri asks for confirmation when the signed-in ledger is ready and the change can be saved directly. On a cold launch or when more input is needed, Tender opens the relevant review or form. Camera, account setup, backups, and system permissions use the corresponding screens.
+
+Use the microphone beside an item name in Shopping Mode or Groceries. Tender recognizes the name on-device and uses saved grocery names as vocabulary. Choose an alternative or edit the text, then tap **Use Name**.
+
 ## Implemented
 
 | Feature | Current behavior |
 | --- | --- |
 | Expense categories | Create/edit monthly envelopes, record expenses, recategorize existing expenses, track remaining allocations. |
 | Balances | Manual account snapshots, exact-cent deductions, history-only entries, snapshot-aware deletion, browser/native Plaid flows, and bank balance retrieval through the included backend. Reapplying the same bank account updates its linked ledger account. Existing connections support Repair Login. User reports successful Plaid connection and visible balances; further live cases are in the checklist. |
-| Shopping Mode | Enter an amount and category; compare with that envelope and cash after tracked bills due within 30 days. Available through a visible button, App Shortcut, or `tender://shopping`. |
+| Shopping Mode | Enter an amount and category and compare with that envelope and cash after tracked bills due within 30 days. Open it from Home, Quick Actions, or the Shopping Mode App Shortcut. |
 | Reports | Daily spending chart, tappable calendar heatmap, category totals, previous-month navigation, seven-day summary, and deterministic spending observations. |
 | Recurring payments | Weekly/monthly/yearly schedules, monthly equivalents, next-due reminders, and Mark Paid with account deduction and date advancement. Monthly/yearly renewals preserve their original day across shorter months. |
 | Grocery list | Quantities, check-off, optional prices when adding an item, price history with optional store names, shelf-price photos, on-device OCR, and a basket estimate based on up to five recent observations. |
@@ -77,13 +93,13 @@ Double-click **Set up Cloudflare Plaid.command** to enter your Plaid Production 
 | iCloud and AI analysis | Complete JSON backups with attachments, smaller ledger-only JSON, CSV, and text exports through Files. Choose iCloud Drive as the destination and share chosen files with an assistant. Restore accepts both backup formats and validates them before replacing the ledger. |
 | Summaries | Current month, previous months, and last seven days, with text export. |
 
-## Triple Back Tap
+## Back Tap Quick Actions
 
-1. In Shortcuts, add Tender’s **Open Shopping Mode** action to a shortcut. Alternatively, use **Open URLs** with `tender://shopping`.
-2. In iPhone Settings, open **Accessibility → Touch → Back Tap → Triple Tap**.
+1. In Shortcuts, add **Open Tender Quick Actions** to a shortcut. Alternatively, use **Open URLs** with `tender://quick-actions`.
+2. In iPhone Settings, open **Accessibility → Touch → Back Tap → Double Tap**.
 3. Select the shortcut.
 
-The app cannot assign Back Tap itself. The gesture needs a physical iPhone for end-to-end verification. [Apple’s instructions](https://support.apple.com/guide/shortcuts/apd897693606/ios).
+Shortcuts created with Tender’s original Shopping Mode action or `tender://shopping` open the Quick Actions menu after updating. [Apple’s instructions](https://support.apple.com/guide/shortcuts/apd897693606/ios).
 
 ## Data and arithmetic
 

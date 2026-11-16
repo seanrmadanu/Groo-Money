@@ -1,5 +1,7 @@
 # Requested changes: personal implementation status
 
+> Historical October audit. For current sign-in, per-user bank access, navigation, funding and AI status, use the [November 9 development/workflow inventory](../../Tender-Development-Status.md) and [test checklist](../../Tender-Workflow-Test-Checklist.md). The older table below is retained as development history.
+
 Updated October 22, 2026 after the direct-cart workflow change; prior feature audit retained.
 
 Active project: `Current/Tender.xcodeproj`. The separate `Merged/` copy is not

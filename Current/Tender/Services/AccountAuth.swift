@@ -59,6 +59,7 @@ final class AccountAuth: NSObject, ASWebAuthenticationPresentationContextProvidi
     private(set) var restoring = true
     private(set) var busy = false
     private(set) var profileLoading = false
+    @ObservationIgnored private var profileWaiters: [CheckedContinuation<Bool, Never>] = []
     var profile: AccountProfileMetadata? {
         #if DEBUG
         let arguments = ProcessInfo.processInfo.arguments
@@ -121,7 +122,7 @@ final class AccountAuth: NSObject, ASWebAuthenticationPresentationContextProvidi
         #endif
         let client = URLSession(configuration: .ephemeral, delegate: NoAuthRedirects(), delegateQueue: nil)
         defer { client.invalidateAndCancel() }
-        let (data, response) = try await client.data(for: request)
+        let (data, response) = try await TenderTrace.data(for: request, in: client, operation: request.url?.host == "oauth2.googleapis.com" ? .googleHTTP : .authHTTP)
         guard data.count < 1_000_000, let http = response as? HTTPURLResponse else { throw BankError.message("Unexpected sign-in response.") }
         let result = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
         guard (200..<300).contains(http.statusCode) else {
@@ -152,14 +153,17 @@ final class AccountAuth: NSObject, ASWebAuthenticationPresentationContextProvidi
     }
     func restore() async {
         guard restoring else { return }
-        busy = true; defer { busy = false; restoring = false }
+        let trace = TenderTrace.begin(.accountRestore)
+        var outcome = TenderTraceOutcome.skipped
+        busy = true; defer { busy = false; restoring = false; trace.end(outcome) }
         do {
             guard let saved = try AccountSessionKeys.read() else { return }
             // This identity was verified at sign-in and stored in device-only Keychain.
             // Opening its local ledger needs no network. Remote bank access still
             // requires a current token and server-side UID verification.
             session = saved; uid = saved.uid; email = saved.email
-        } catch { message = "Could not restore sign-in. Check your connection and sign in again. Your saved ledger is preserved." }
+            outcome = .success
+        } catch { outcome = .failed; message = "Could not restore sign-in. Check your connection and sign in again. Your saved ledger is preserved." }
     }
     private func refresh(_ saved: SavedAccountSession) async throws {
         if let tokenRefreshTask { try await tokenRefreshTask.value; return }
@@ -170,14 +174,17 @@ final class AccountAuth: NSObject, ASWebAuthenticationPresentationContextProvidi
         try await task.value
     }
     private func performRefresh(_ saved: SavedAccountSession, revision: UUID) async throws {
+        let trace = TenderTrace.begin(.accountRefresh)
+        var outcome = TenderTraceOutcome.failed
+        defer { trace.end(Task.isCancelled ? .cancelled : outcome) }
         try Task.checkCancellation()
         guard sessionRevision == revision, session?.uid == saved.uid else { throw BankError.message("Sign-in changed. Try again.") }
         guard let key = configuration["API_KEY"] as? String else { throw BankError.message("Firebase setup required.") }
         var request = URLRequest(url: URL(string: "https://securetoken.googleapis.com/v1/token?key=\(key)")!)
         request.httpMethod = "POST"; request.timeoutInterval = 25
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
         request.setValue(Bundle.main.bundleIdentifier ?? "", forHTTPHeaderField: "X-Ios-Bundle-Identifier")
-        request.httpBody = try JSONSerialization.data(withJSONObject: ["grant_type": "refresh_token", "refresh_token": saved.refresh])
+        request.httpBody = form(["grant_type": "refresh_token", "refresh_token": saved.refresh])
         let result = try await send(request)
         guard let uid = result["user_id"] as? String, uid == saved.uid, let token = result["id_token"] as? String,
               let refresh = result["refresh_token"] as? String else { throw BankError.message("Sign in again to continue.") }
@@ -187,24 +194,39 @@ final class AccountAuth: NSObject, ASWebAuthenticationPresentationContextProvidi
         try Task.checkCancellation()
         guard sessionRevision == revision else { throw BankError.message("Sign-in changed. Try again.") }
         try accept(["localId": uid, "idToken": token, "refreshToken": refresh, "email": user["email"] as? String ?? saved.email, "expiresIn": result["expires_in"] as? String ?? "3600"], profile: AccountProfileMetadata(firebaseUser: user))
+        outcome = .success
     }
-    func loadProfileIfNeeded() async {
-        guard !profileLoading, profile?.memberSince == nil, let saved = session else { return }
-        profileLoading = true; defer { profileLoading = false }
+    @discardableResult func loadProfileIfNeeded(force: Bool = false) async -> Bool {
+        if profileLoading && force {
+            return await withCheckedContinuation { profileWaiters.append($0) }
+        }
+        guard !profileLoading, force || profile?.memberSince == nil, let saved = session else { return true }
+        var loaded = false
+        profileLoading = true
+        defer {
+            profileLoading = false
+            for waiter in profileWaiters { waiter.resume(returning: loaded) }
+            profileWaiters.removeAll()
+        }
         let revision = sessionRevision
         do {
-            if saved.expires.timeIntervalSinceNow < 90 { try await refresh(saved); return }
-            let result = try await request("accounts:lookup", ["idToken": saved.token])
-            guard sessionRevision == revision, session?.uid == saved.uid,
-                  let user = (result["users"] as? [[String: Any]])?.first, user["localId"] as? String == saved.uid,
-                  user["disabled"] as? Bool != true else { return }
-            var updated = saved; updated.profile = AccountProfileMetadata(firebaseUser: user)
-            try AccountSessionKeys.save(updated); session = updated
+            if saved.expires.timeIntervalSinceNow < 90 {
+                try await refresh(saved)
+            } else {
+                let result = try await request("accounts:lookup", ["idToken": saved.token])
+                guard sessionRevision == revision, var updated = session, updated.uid == saved.uid,
+                      let user = (result["users"] as? [[String: Any]])?.first, user["localId"] as? String == saved.uid,
+                      user["disabled"] as? Bool != true else { return false }
+                updated.profile = AccountProfileMetadata(firebaseUser: user)
+                try AccountSessionKeys.save(updated); session = updated
+            }
+            loaded = true
         } catch { /* Keep cached profile data when the account service is unavailable. */ }
+        return loaded
     }
-    func bankConfiguration(expectedScope: String) async throws -> BankConfiguration {
+    func bankConfiguration(expectedScope: String, replacing rejectedToken: String? = nil) async throws -> BankConfiguration {
         guard storageKey == expectedScope, let saved = session else { throw BankError.message("Sign in again to connect your bank.") }
-        if saved.expires.timeIntervalSinceNow < 90 { try await refresh(saved) }
+        if saved.expires.timeIntervalSinceNow < 90 || rejectedToken == saved.token { try await refresh(saved) }
         guard storageKey == expectedScope, let current = session else { throw BankError.message("Sign-in changed. Open Accounts again.") }
         return BankConfiguration(server: BankConfiguration.accountServer, token: current.token)
     }
@@ -233,10 +255,11 @@ final class AccountAuth: NSObject, ASWebAuthenticationPresentationContextProvidi
             UNUserNotificationCenter.current().removeAllPendingNotificationRequests()
             UNUserNotificationCenter.current().removeAllDeliveredNotifications()
             UserDefaults.standard.removeObject(forKey: "openShopping")
+            UserDefaults.standard.removeObject(forKey: QuickActionsIntent.pendingKey)
             forgetSession()
         } catch { message = error.localizedDescription }
     }
-    func forgetSession() { sessionRevision = UUID(); tokenRefreshTask?.cancel(); browser?.cancel(); browser = nil; session = nil; uid = nil; email = ""; message = nil }
+    func forgetSession() { sessionRevision = UUID(); tokenRefreshTask?.cancel(); browser?.cancel(); browser = nil; session = nil; uid = nil; email = ""; message = nil; TenderVoiceRequest.shared.clear() }
     func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor {
         UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap(\.windows).first(where: \.isKeyWindow) ?? ASPresentationAnchor()
     }

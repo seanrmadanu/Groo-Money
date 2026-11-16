@@ -45,17 +45,21 @@ export async function createBridge(config, storage, request = fetch) {
   let state = await storage.load() ?? { environment: config.env, items: [], sessions: [] };
   if (state.environment && state.environment !== config.env) throw new Error('Bank storage environment mismatch');
   state.sessions ??= [];
+  const institutionColors = new Map(Object.entries(state.institutionColors ?? {}));
+  const pendingInstitutionColors = new Map();
   let busy = false;
   async function persist(next) {
     next = { ...next, environment: config.env };
+    if (institutionColors.size) next.institutionColors = Object.fromEntries(institutionColors);
+    else delete next.institutionColors;
     await storage.save(next);
     state = next;
   }
-  async function plaid(endpoint, values) {
+  async function plaid(endpoint, values, timeoutMS = 30000) {
     const response = await request(`https://${config.env}.plaid.com${endpoint}`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ client_id: config.clientID, secret: config.secret, ...values }),
-      signal: AbortSignal.timeout(30000), redirect: 'manual',
+      signal: AbortSignal.timeout(timeoutMS), redirect: 'manual',
     });
     if (response.status >= 300 && response.status < 400) throw new Error('Provider redirect refused');
     const result = await response.json();
@@ -64,6 +68,35 @@ export async function createBridge(config, storage, request = fetch) {
       error.providerCode = result.error_code ?? 'PROVIDER_ERROR'; throw error;
     }
     return result;
+  }
+  async function institutionColor(institutionID) {
+    if (typeof institutionID !== 'string' || !/^ins_[A-Za-z0-9_-]{1,128}$/.test(institutionID)) return null;
+    const cached = institutionColors.get(institutionID);
+    if (cached?.refreshAfter > Date.now()) return cached.color;
+    if (pendingInstitutionColors.has(institutionID)) return pendingInstitutionColors.get(institutionID);
+
+    const lookup = (async () => {
+      // Branding is optional and has a shorter timeout than balance requests.
+      const result = await plaid('/institutions/get_by_id', {
+        institution_id: institutionID,
+        country_codes: config.countries ?? ['US'],
+        options: { include_optional_metadata: true },
+      }, 2500).catch(() => null);
+      const value = result?.institution?.primary_color;
+      const fresh = typeof value === 'string' && value.length === 7 && /^#[0-9a-f]{6}$/i.test(value);
+      const color = fresh ? value.toUpperCase() : cached?.color ?? null;
+      institutionColors.set(institutionID, { color, refreshAfter: Date.now() + (fresh ? 86400000 : 3600000) });
+      return color;
+    })().finally(() => pendingInstitutionColors.delete(institutionID));
+    pendingInstitutionColors.set(institutionID, lookup);
+    return lookup;
+  }
+  async function linkedAccounts(result, item, retrievedAt) {
+    const accounts = normalizeAccounts(result, retrievedAt);
+    if (!accounts.length) return accounts;
+    const institutionPrimaryColor = await institutionColor(result.item?.institution_id);
+    return accounts.map(account => ({ ...account, institutionName: item.name ?? null,
+      ...(institutionPrimaryColor ? { institutionPrimaryColor } : {}) }));
   }
   return async req => {
     const send = (status, value) => Response.json(value, { status, headers: { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' } });
@@ -224,7 +257,7 @@ export async function createBridge(config, storage, request = fetch) {
               const result = await plaid('/accounts/balance/get', { access_token: item.token });
               if (!Array.isArray(result.accounts)) throw new Error('Invalid bank accounts response');
               const checkedAt = new Date().toISOString();
-              next.accounts = normalizeAccounts(result, checkedAt).map(account => ({ ...account, institutionName: item.name ?? null, itemID: item.id }));
+              next.accounts = (await linkedAccounts(result, item, checkedAt)).map(account => ({ ...account, itemID: item.id }));
               next.balancesCheckedAt = checkedAt;
               next.balanceIssue = null;
             } catch (error) {
@@ -251,7 +284,7 @@ export async function createBridge(config, storage, request = fetch) {
         const results = await Promise.all(state.items.map(async item => {
           try {
             const result = await plaid(fresh ? '/accounts/balance/get' : '/accounts/get', { access_token: item.token });
-            return { accounts: normalizeAccounts(result, new Date().toISOString()).map(account => ({ ...account, institutionName: item.name ?? null })) };
+            return { accounts: await linkedAccounts(result, item, new Date().toISOString()) };
           } catch (error) {
             const label = item.name || 'A bank';
             return { error: error.providerCode === 'ITEM_LOGIN_REQUIRED' ? `${label} needs login repair. Choose Load Existing Connections, then Repair Login. Existing balances have not been changed.` : `${label} could not return balances. Existing balances have not been changed.` };
@@ -287,6 +320,7 @@ export async function createBridge(config, storage, request = fetch) {
       if (req.method === 'DELETE' && route === '/v1/connections') {
         const remaining = [];
         for (const item of state.items) { try { await plaid('/item/remove', { access_token: item.token }); } catch { remaining.push(item); } }
+        if (!remaining.length) institutionColors.clear();
         await persist({ ...state, items: remaining, sessions: [] });
         return send(remaining.length ? 502 : 200, remaining.length ? { error: 'Some bank connections could not be revoked. Try again.' } : { disconnected: true });
       }

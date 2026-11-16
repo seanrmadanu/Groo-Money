@@ -1,19 +1,23 @@
 import SwiftUI
+import UIKit
 
-enum SheetRoute: String, Identifiable { case expense, shopping, settings, account, recurring, grocery; var id: String { rawValue } }
+enum SheetRoute: String, Identifiable { case expense, shopping, quickActions, settings, account, recurring, grocery, voice; var id: String { rawValue } }
 struct RootView: View {
     @Environment(LedgerStore.self) private var store
     @Environment(\.scenePhase) private var phase
     @State private var tab = 0
     @State private var sheet: SheetRoute?
+    @State private var voiceInput: TenderVoiceRequest.Input?
+    @State private var novaWake: TenderVoiceRequest.Input?
+    @State private var voiceRequest = TenderVoiceRequest.shared
     @State private var settingsPath: [SettingsRoute] = []
     @State private var settingsRootID = UUID()
-    @State private var profileNavigation: Task<Void, Never>?
+    @State private var settingsAvatar: UIImage?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var body: some View {
         @Bindable var store = store
         TabView(selection: $tab) {
-            NavigationStack { OverviewView(sheet: $sheet, onOpenProfile: openProfile) }.tabItem { Label("Home", systemImage: "square.grid.2x2") }.tag(0)
+            NavigationStack { OverviewView(sheet: $sheet) }.tabItem { Label("Home", systemImage: "square.grid.2x2") }.tag(0)
             NavigationStack { BudgetView() }.tabItem { Label("Budgets", systemImage: "chart.pie") }.tag(1)
             NavigationStack { GroceryView(sheet: $sheet) }.tabItem { Label("Groceries", systemImage: "basket") }.tag(3)
             NavigationStack { ActivityView() }.tabItem { Label("Activity", systemImage: "chart.xyaxis.line") }.tag(2)
@@ -27,32 +31,80 @@ struct RootView: View {
                 case .backup: BackupSettingsView()
                 case .privacy: PrivacySettingsView()
                 }
-            } }.id(settingsRootID).tabItem { Label("Settings", systemImage: "gearshape") }.tag(4)
+            } }.id(settingsRootID).tabItem {
+                Label {
+                    Text("Settings")
+                } icon: {
+                    if let settingsAvatar {
+                        Image(uiImage: settingsAvatar).renderingMode(.original)
+                    } else {
+                        Image(systemName: "person.crop.circle")
+                    }
+                }
+            }.tag(4)
+        }
+        .task(id: store.ledger.profilePhoto?.croppedImage) {
+            settingsAvatar = store.ledger.profilePhoto.flatMap { photo in
+                ProfilePhotoProcessing.tabIcon(at: store.attachmentURL(photo.croppedImage))
+            }
         }
         .sheet(item: $sheet) { route in
             NavigationStack {
                 switch route {
                 case .expense: ExpenseForm()
                 case .shopping: ShoppingView()
+                case .quickActions: QuickActionsView()
                 case .settings: SettingsView()
                 case .account: AccountForm()
                 case .recurring: RecurringForm()
                 case .grocery: GroceryForm()
+                case .voice: VoiceModeView(initialRequest: voiceInput) { tab = 0; sheet = nil }
                 }
             }.environment(store).tint(Ink.green)
         }
-        .alert("Couldn’t complete this action", isPresented: Binding(get: { store.error != nil }, set: { if !$0 { store.error = nil } })) { Button("Dismiss", role: .cancel) {} } message: { Text(store.error ?? "") }
-        .onOpenURL { url in
-            if url.scheme == "tender" && url.host == "shopping" { sheet = .shopping }
-            else { Task { await store.acceptBankReturn(url) } }
+        .fullScreenCover(item: $novaWake, onDismiss: {
+            openVoiceIfNeeded(); openShoppingIfNeeded(); openQuickActionsIfNeeded(); openAssistantScreenIfNeeded()
+        }) { input in
+            NavigationStack {
+                VoiceModeView(initialRequest: input, onHome: { tab = 0; novaWake = nil })
+            }.environment(store).tint(Ink.green)
         }
-        .onChange(of: store.bankNetwork.revision) { _, _ in if phase == .active { Task { await store.networkDidChange() } } }
+        .alert("Couldn’t complete this action", isPresented: Binding(get: { store.error != nil }, set: { if !$0 { store.error = nil } })) { Button("Dismiss", role: .cancel) {} } message: { Text(store.error ?? "") }
+        .onChange(of: store.error) { _, error in if error != nil { TenderTrace.point(.alert, outcome: .failed) } }
+        .onOpenURL { url in
+            guard url.scheme == "tender", url.host == "bank-link-complete" else { return }
+            Task { await store.acceptBankReturn(url) }
+        }
+        .onChange(of: store.bankNetwork.revision) { _, _ in
+            guard phase == .active else { return }
+            Task { await store.synchronizeCloud() }
+            Task { await store.networkDidChange() }
+        }
         .onReceive(NotificationCenter.default.publisher(for: .openShopping)) { _ in openShoppingIfNeeded() }
+        .onReceive(NotificationCenter.default.publisher(for: .openQuickActions)) { _ in openQuickActionsIfNeeded() }
         .onReceive(NotificationCenter.default.publisher(for: .openAIConnection)) { _ in openAIIfNeeded() }
-        .onChange(of: phase) { _, phase in if phase == .active { openShoppingIfNeeded(); openAssistantScreenIfNeeded(); Task { await store.gmail.refresh(store: store) }; Task { await store.refreshReminders(); await store.synchronizeCloud(); await store.networkDidChange() } } }
-        .onAppear { openShoppingIfNeeded(); openAIIfNeeded(); openAssistantScreenIfNeeded() }
+        .onChange(of: phase) { _, phase in
+            guard phase == .active else { return }
+            openVoiceIfNeeded(); openShoppingIfNeeded(); openQuickActionsIfNeeded(); openAssistantScreenIfNeeded()
+            Task { await store.gmail.refresh(store: store) }
+            Task { await store.refreshReminders(); await store.synchronizeCloud() }
+            Task { await store.networkDidChange() }
+        }
+        .onAppear {
+            voiceRequest.attach(store)
+            openVoiceIfNeeded(); openShoppingIfNeeded(); openQuickActionsIfNeeded(); openAIIfNeeded(); openAssistantScreenIfNeeded()
+        }
+        .onDisappear { voiceRequest.detach(store) }
+        .onChange(of: voiceRequest.pending) { _, _ in openVoiceIfNeeded() }
         .onChange(of: store.ledger.assistantScreenRequest) { _, _ in openAssistantScreenIfNeeded() }
-        .onChange(of: sheet) { _, route in if route == nil { openAssistantScreenIfNeeded() } }
+        .onChange(of: sheet) { _, route in
+            if route == nil {
+                voiceInput = nil
+                openVoiceIfNeeded()
+                openQuickActionsIfNeeded()
+                openAssistantScreenIfNeeded()
+            }
+        }
         .task {
             await store.gmail.refresh(store: store)
             while !Task.isCancelled {
@@ -65,23 +117,36 @@ struct RootView: View {
             await store.refreshBank()
             while !Task.isCancelled {
                 do { try await Task.sleep(for: .seconds(30)) } catch { break }
-                if phase == .active { await store.synchronizeCloud(); await store.refreshBank() }
+                if phase == .active { await store.refreshBank() }
+            }
+        }
+        .task {
+            while !Task.isCancelled {
+                do { try await Task.sleep(for: .seconds(30)) } catch { break }
+                if phase == .active { await store.synchronizeCloud() }
             }
         }
     }
-    private func openProfile() {
-        profileNavigation?.cancel()
-        settingsPath = []
-        settingsRootID = UUID()
-        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.25)) { tab = 4 }
-        profileNavigation = Task { @MainActor in
-            do { try await Task.sleep(for: .milliseconds(reduceMotion ? 0 : 300)) } catch { return }
-            guard tab == 4 else { return }
-            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.3)) { settingsPath = [.profile] }
+    private func openVoiceIfNeeded() {
+        guard phase == .active, sheet == nil,
+              novaWake == nil || voiceRequest.pending?.startsListening == true,
+              let input = voiceRequest.take() else { return }
+        if input.startsListening {
+            novaWake = input
+        } else {
+            voiceInput = input
+            sheet = .voice
         }
     }
     private func openShoppingIfNeeded() {
+        guard novaWake == nil else { return }
         if UserDefaults.standard.bool(forKey: "openShopping") { UserDefaults.standard.removeObject(forKey: "openShopping"); sheet = .shopping }
+    }
+    private func openQuickActionsIfNeeded() {
+        guard novaWake == nil, UserDefaults.standard.bool(forKey: QuickActionsIntent.pendingKey),
+              sheet == nil || sheet == .quickActions else { return }
+        UserDefaults.standard.removeObject(forKey: QuickActionsIntent.pendingKey)
+        sheet = .quickActions
     }
     private func openAIIfNeeded() {
         guard let code = UserDefaults.standard.string(forKey: "pendingAIConnection") else { return }
@@ -91,12 +156,11 @@ struct RootView: View {
         withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.3)) { tab = 4; settingsPath = [.aiConnections] }
     }
     private func openAssistantScreenIfNeeded() {
-        guard phase == .active, sheet == nil, let request = store.ledger.assistantScreenRequest,
+        guard phase == .active, sheet == nil, novaWake == nil, let request = store.ledger.assistantScreenRequest,
               let created = request.createdAt, abs(created.timeIntervalSinceNow) < 86_400 else { return }
         let key = "assistant-screen-" + store.root.lastPathComponent
         guard UserDefaults.standard.string(forKey: key) != request.id.uuidString else { return }
         UserDefaults.standard.set(request.id.uuidString, forKey: key)
-        profileNavigation?.cancel()
         withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.3)) {
             switch request.screen {
             case .home: tab = 0
@@ -123,8 +187,8 @@ struct RootView: View {
 }
 struct OverviewView: View {
     @Environment(LedgerStore.self) private var store
+    @AppStorage(QuickActionsIntent.setupKey) private var quickAccessReady = false
     @Binding var sheet: SheetRoute?
-    var onOpenProfile: () -> Void
     private var ledger: Ledger { store.ledger }
     @State private var selectedWalletID: UUID?
     @State private var openAccount: Account?
@@ -132,17 +196,15 @@ struct OverviewView: View {
     private var recentTransactions: [AccountActivityEntry] { Array(ledger.accountActivity(for: focusedAccount).prefix(4)) }
     @State private var activitySection = 0
     var body: some View {
-        PaperScreen {
+        PaperScreen(usesStandardHeader: false) {
+            HomeHeader(assistantPlaying: sheet == nil) { sheet = .voice }
             if ledger.isDemo { Label("Sample ledger · not connected to a bank", systemImage: "sparkle").font(.caption).foregroundStyle(Ink.muted) }
             if store.cloudState.enabled, let message = store.cloudMessage {
                 Label(message, systemImage: "icloud.slash").font(.footnote).foregroundStyle(Ink.warning)
             }
-            Text("Accounts").font(.headline)
             if ledger.activeAccounts.isEmpty {
                 VStack(alignment: .leading, spacing: 20) {
-                    Label("YOUR ACCOUNTS", systemImage: "wallet.bifold").font(.system(.caption, design: .monospaced)).tracking(1.5)
-                    Text("Your wallet starts here.").font(.system(.title, design: .serif))
-                    Text("Add your account or cash wallet to begin.").font(.subheadline)
+                    Label("Add an account or cash wallet", systemImage: "wallet.bifold").font(.title3.weight(.semibold))
                     Button { sheet = .account } label: { Label("Add your first account", systemImage: "plus.circle").frame(minHeight: 44) }
                         .buttonStyle(.plain)
                 }.banknoteCard()
@@ -159,40 +221,40 @@ struct OverviewView: View {
                     Text("Subscriptions").tag(1)
                 }.pickerStyle(.segmented).accessibilityIdentifier("home-activity-switch")
                 if activitySection == 0 {
-                if recentTransactions.isEmpty {
-                    Text("No transactions yet.").font(.subheadline).foregroundStyle(Ink.muted)
-                }
-                ForEach(recentTransactions) { transaction in
-                    Divider()
-                    NavigationLink {
-                        switch transaction {
-                        case .bank(let bank): ReviewBankPurchase(transaction: bank)
-                        case .manual(let expense): ExpenseDetail(expense: expense)
+                    if recentTransactions.isEmpty {
+                        Text("No transactions yet.").font(.subheadline).foregroundStyle(Ink.muted)
+                    } else {
+                        PaperRows(items: recentTransactions) { transaction in
+                            NavigationLink {
+                                switch transaction {
+                                case .bank(let bank): ReviewBankPurchase(transaction: bank)
+                                case .manual(let expense): ExpenseDetail(expense: expense)
+                                }
+                            } label: {
+                                HStack(spacing: 12) {
+                                    AccountActivityRow(entry: transaction)
+                                    Image(systemName: "chevron.right").font(.caption).foregroundStyle(Ink.muted)
+                                }.padding(.vertical, 6).contentShape(Rectangle())
+                            }.buttonStyle(.plain)
                         }
-                    } label: {
-                        HStack(spacing: 12) {
-                            AccountActivityRow(entry: transaction)
-                            Image(systemName: "chevron.right").font(.caption).foregroundStyle(Ink.muted)
-                        }
-                    }.buttonStyle(.plain)
-                }
-                Divider()
-                NavigationLink { BankActivityView(accountID: focusedAccount?.id) } label: {
-                    HStack {
-                        Text("Show all transactions")
-                        Spacer()
-                        Image(systemName: "chevron.right")
-                    }.font(.subheadline.weight(.semibold)).frame(minHeight: 44)
-                }.accessibilityIdentifier("show-all-bank-transactions")
+                    }
+                    PaperDivider()
+                    NavigationLink { BankActivityView(accountID: focusedAccount?.id) } label: {
+                        HStack {
+                            Text("Show all transactions")
+                            Spacer()
+                            Image(systemName: "chevron.right")
+                        }.font(.subheadline.weight(.semibold)).frame(minHeight: 44)
+                    }.accessibilityIdentifier("show-all-bank-transactions")
                 } else {
                     Text("Possible subscriptions").font(.headline)
                     let suggestions = Array(ledger.possibleSubscriptions(for: focusedAccount).prefix(4))
                     if suggestions.isEmpty {
                         Text("No possible subscriptions found yet.").font(.subheadline).foregroundStyle(Ink.muted)
                     }
-                    ForEach(suggestions) { suggestion in
-                        Divider()
-                        HStack {
+                    PaperRows(items: suggestions) { suggestion in
+                        HStack(spacing: 14) {
+                            MerchantBadge(name: suggestion.merchant, logoURL: suggestion.logoURL)
                             VStack(alignment: .leading, spacing: 4) {
                                 Text(suggestion.merchant).font(.subheadline.weight(.semibold))
                                 Text("\(suggestion.cycle.rawValue) · \(suggestion.occurrences) similar charges").font(.caption).foregroundStyle(Ink.muted)
@@ -202,40 +264,100 @@ struct OverviewView: View {
                         }.frame(minHeight: 48)
                     }
                     Text("Based on repeated charges. These are suggestions to review.").font(.caption).foregroundStyle(Ink.muted)
-                    Divider()
+                    PaperDivider()
                     NavigationLink { PossibleSubscriptionsView(accountID: focusedAccount?.id) } label: {
                         HStack { Text("Show all possible subscriptions"); Spacer(); Image(systemName: "chevron.right") }.font(.subheadline.weight(.semibold)).frame(minHeight: 44)
                     }
                 }
             }
             PaperCard {
-                HStack { Image(systemName: "hand.tap").font(.title2); Text("Pause before you purchase.").font(.system(.headline, design: .serif)) }
-                Text("Shopping Mode checks your category and cash before you commit. Add it to Triple Back Tap in Settings.").font(.subheadline).foregroundStyle(Ink.muted)
-                Button("Check a purchase →") { sheet = .shopping }.accessibilityIdentifier("open-shopping").font(.subheadline.weight(.semibold)).frame(minHeight: 44)
+                Label("Quick Access Shortcuts", systemImage: "hand.tap")
+                    .font(.headline).accessibilityAddTraits(.isHeader)
+                Text("Open Shopping Mode, talk to Nova, or track a subscription from one shortcut. Use Back Tap or ask Siri for Quick Actions.")
+                    .font(.subheadline).foregroundStyle(Ink.muted)
+                PaperDivider()
+                if quickAccessReady {
+                    Label("Setup complete", systemImage: "checkmark.circle.fill")
+                        .font(.subheadline).foregroundStyle(Ink.green)
+                        .accessibilityIdentifier("quick-access-complete")
+                    NavigationLink {
+                        ExploreTenderView(sheet: $sheet)
+                    } label: { Label("Explore the app", systemImage: "arrow.right").frame(minHeight: 44) }
+                    .font(.subheadline.weight(.semibold)).accessibilityIdentifier("explore-tender")
+                } else {
+                    NavigationLink {
+                        ShortcutSettingsView(onTryShopping: { sheet = .shopping })
+                    } label: { Label("Set up", systemImage: "arrow.right").frame(minHeight: 44) }
+                    .font(.subheadline.weight(.semibold)).accessibilityIdentifier("setup-quick-access")
+                }
             }
         }
-        .navigationTitle("tender").navigationBarTitleDisplayMode(.inline)
+        .navigationTitle("Home")
+        .toolbar(.hidden, for: .navigationBar)
         .navigationDestination(isPresented: Binding(get: { openAccount != nil }, set: { if !$0 { openAccount = nil } })) { if let account = openAccount { AccountDetailView(accountID: account.id) } }
         .bottomAdd("Add manual expense", identifier: "Record Purchase") { sheet = .expense }
-        .refreshable { await store.refreshBank(force: true) }
-        .toolbar { profileToolbar; ToolbarItem(placement: .topBarTrailing) { Text(Date().formatted(.dateTime.month(.abbreviated).day())).font(.system(.caption, design: .monospaced)).foregroundStyle(Ink.muted).padding(.horizontal, 8).padding(.vertical, 5).frame(minHeight: 44) } }
+        .pullToRefresh(.accounts)
     }
-    @ToolbarContentBuilder private var profileToolbar: some ToolbarContent {
-        if #available(iOS 26.0, *) {
-            ToolbarItem(placement: .topBarLeading) { profileButton }.sharedBackgroundVisibility(.hidden)
-        } else {
-            ToolbarItem(placement: .topBarLeading) { profileButton }
+}
+
+private struct HomeHeader: View {
+    let assistantPlaying: Bool
+    let openAssistant: () -> Void
+    private let orbSize: CGFloat = 104
+
+    var body: some View {
+        ZStack(alignment: .topTrailing) {
+            VStack(alignment: .leading, spacing: 12) {
+                PaperDivider().padding(.trailing, orbSize / 2)
+                SectionHeading(title: "Accounts").padding(.trailing, orbSize + 12)
+            }
+            .padding(.top, orbSize / 2)
+            .frame(minHeight: orbSize, alignment: .topLeading)
+
+            Button(action: openAssistant) {
+                AssistantOrb(size: orbSize, isPlaying: assistantPlaying)
+                    .contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Nova")
+            .accessibilityIdentifier("open-voice")
         }
     }
-    private var profileButton: some View {
-        Button(action: onOpenProfile) {
-            ProfileAvatar(size: 54.4).frame(width: 60.8, height: 60.8)
-                .background(.regularMaterial, in: Circle())
-                .overlay { Circle().stroke(Ink.line, lineWidth: 0.7) }
-                .contentShape(Circle())
-        }.buttonStyle(.plain).buttonBorderShape(.circle)
-            .accessibilityLabel("Profile photo").accessibilityIdentifier("profile-photo-button")
-            .accessibilityValue(store.ledger.profilePhoto == nil ? "Default logo" : "Photo set")
+}
+
+private struct ExploreTenderView: View {
+    @Binding var sheet: SheetRoute?
+
+    var body: some View {
+        List {
+            Section("Quick Actions") {
+                Button { sheet = .shopping } label: {
+                    Label("Shopping Mode", systemImage: "basket")
+                }.accessibilityIdentifier("open-shopping")
+                Button { sheet = .voice } label: {
+                    Label("Nova", systemImage: "waveform")
+                }
+                Button { sheet = .quickActions } label: {
+                    Label("Open Quick Actions", systemImage: "hand.tap")
+                }
+            }.paperListRows()
+            Section("Tips") {
+                NavigationLink { BudgetView() } label: {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Label("Plan with envelopes", systemImage: "chart.pie")
+                        Text("Give each spending category a share of your monthly budget.")
+                            .font(.footnote).foregroundStyle(Ink.muted)
+                    }
+                }
+                NavigationLink { BankActivityView() } label: {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Label("Review bank transactions", systemImage: "list.bullet.rectangle")
+                        Text("Assign purchases to envelopes to see what’s left to spend.")
+                            .font(.footnote).foregroundStyle(Ink.muted)
+                    }
+                }
+            }.paperListRows()
+        }.paperForm().navigationTitle("Explore Tender")
     }
 }
 private struct LeatherWalletView: View {
@@ -552,14 +674,41 @@ private struct WalletCard: View {
         }
     }
     private func cardSurface<Content: View>(@ViewBuilder content: () -> Content) -> some View {
-        ZStack {
-            LinearGradient(colors: [Color(red: 0.13, green: 0.22, blue: 0.19), Color(red: 0.035, green: 0.065, blue: 0.055)], startPoint: .topLeading, endPoint: .bottomTrailing)
-            WalletEtching()
-            LinearGradient(colors: [.white.opacity(0.12), .clear, .white.opacity(0.035)], startPoint: .topLeading, endPoint: .bottomTrailing)
+        let palette = WalletCardPalette(institutionColor: account.bankDetails?.institutionPrimaryColor)
+        return ZStack {
+            LinearGradient(colors: palette.gradient, startPoint: .topLeading, endPoint: .bottomTrailing)
+            WalletEtching(ink: palette.etching)
+            LinearGradient(colors: [palette.etching.opacity(0.12), .clear, palette.etching.opacity(0.035)],
+                startPoint: .topLeading, endPoint: .bottomTrailing)
             content()
-        }.foregroundStyle(Color(red: 0.95, green: 0.93, blue: 0.85))
+        }.foregroundStyle(palette.foreground)
             .clipShape(RoundedRectangle(cornerRadius: 17))
-            .overlay { RoundedRectangle(cornerRadius: 17).stroke(.white.opacity(0.2), lineWidth: 1) }
+            .overlay { RoundedRectangle(cornerRadius: 17).stroke(palette.foreground.opacity(0.2), lineWidth: 1) }
+    }
+}
+
+private struct WalletCardPalette {
+    var gradient = [Color(red: 0.13, green: 0.22, blue: 0.19), Color(red: 0.035, green: 0.065, blue: 0.055)]
+    var foreground = Color(red: 0.95, green: 0.93, blue: 0.85)
+    var etching = Color.white
+
+    init(institutionColor: String?) {
+        guard let hex = institutionColor, hex.hasPrefix("#"), hex.utf8.count == 7,
+              let rgb = UInt32(hex.dropFirst(), radix: 16), rgb <= 0xFFFFFF else { return }
+        let red = Double((rgb >> 16) & 255) / 255
+        let green = Double((rgb >> 8) & 255) / 255
+        let blue = Double(rgb & 255) / 255
+        func linear(_ channel: Double) -> Double {
+            channel <= 0.04045 ? channel / 12.92 : pow((channel + 0.055) / 1.055, 2.4)
+        }
+        let luminance = 0.2126 * linear(red) + 0.7152 * linear(green) + 0.0722 * linear(blue)
+        // At this luminance, black and white have equal contrast. Shade away from the text color.
+        let darkText = luminance >= 0.1791287847
+        let lightening = darkText ? 0.20 : 0.0
+        foreground = darkText ? .black : .white
+        etching = darkText ? .white : .black
+        gradient = [Color(red: red, green: green, blue: blue),
+            Color(red: red * 0.80 + lightening, green: green * 0.80 + lightening, blue: blue * 0.80 + lightening)]
     }
 }
 
@@ -584,6 +733,7 @@ private struct LeatherPocket: Shape {
 }
 
 private struct WalletEtching: View {
+    let ink: Color
     var body: some View {
         Canvas(rendersAsynchronously: true) { context, size in
             for i in 0..<50 {
@@ -591,7 +741,7 @@ private struct WalletEtching: View {
                 let offset = CGFloat(i) * 5
                 path.move(to: CGPoint(x: size.width * 0.5 + offset, y: -10))
                 path.addCurve(to: CGPoint(x: size.width * 0.3 + offset, y: size.height + 10), control1: CGPoint(x: -offset, y: size.height * 0.55), control2: CGPoint(x: size.width + offset, y: size.height * 0.45))
-                context.stroke(path, with: .color(.white.opacity(0.045)), lineWidth: 0.5)
+                context.stroke(path, with: .color(ink.opacity(0.045)), lineWidth: 0.5)
             }
         }.allowsHitTesting(false).accessibilityHidden(true)
     }
@@ -619,7 +769,7 @@ private extension View {
             .background {
                 ZStack {
                     Color(red: 0.08, green: 0.23, blue: 0.18)
-                    Engraving(light: true).mask(LinearGradient(colors: [.clear, .black], startPoint: .leading, endPoint: .trailing))
+                    Engraving(light: true)
                 }
             }
             .clipShape(RoundedRectangle(cornerRadius: 22))

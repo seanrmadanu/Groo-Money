@@ -1,3 +1,7 @@
+## Current development and workflow tests — November 9, 2026
+
+Tender is in personal testing and validation. See the [master feature checklist](Tender-Feature-Checklist.md), [current development status and 38 user workflows](Tender-Development-Status.md) and the matching [workflow test checklist](Tender-Workflow-Test-Checklist.md). The expanded [unit/performance audit](Tender-Test-Results-2026-11-09.md) records 174 passing core tests, 309 passing backend tests, simulator service checks, coverage and 57 performance workloads. Real-device acceptance and the remaining setup/release gaps are listed in those documents. Older status notes below describe earlier revisions.
+
 ## Accounts and signed-in Plaid — October 24, 2026
 
 The source now offers Plaid import, an explained manual-entry flow, and cash-on-hand entry on Accounts. Signed-in bank requests use verified Firebase identity and a separate vault per user. The live Worker was deployed on October 25, 2026. Rebuild/install the updated iPhone app, then test signed-in Plaid linking. See [verification and rollout status](Current/docs/account-bank-verification.md).

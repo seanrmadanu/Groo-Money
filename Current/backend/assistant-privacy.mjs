@@ -3,6 +3,8 @@ export const transactionReference = id => 'txn_' + createHash('sha256').update(i
 export const resolveTransaction = (l, reference) => (l.bankActivity ?? []).flatMap(i => i.transactions).find(t => t.id === reference || transactionReference(t.id) === reference);
 export function makeRedactor(ledger) {
   const privateValues = new Set();
+  const list = value => Array.isArray(value) ? value : [];
+  const archivedCards = list(ledger.archivedCards).filter(Boolean);
   const add = value => {
     if (!['string', 'number'].includes(typeof value)) return;
     const s = String(value); if (s.length < 4) return;
@@ -13,9 +15,25 @@ export function makeRedactor(ledger) {
     add(a.bankAccountKey);
     for (const [key, value] of Object.entries(a.bankDetails ?? {})) if (/mask|number|routing|token|itemID/i.test(key)) add(value);
   }
-  const bankItems = [...(ledger.bankActivity ?? []), ...(ledger.archivedCards ?? []).flatMap(c => c.bankItems ?? [])];
-  for (const item of bankItems) { add(item.id); for (const t of item.transactions) { add(t.id); add(t.pendingID); add(t.accountKey); } }
-  for (const e of [...ledger.expenses, ...(ledger.archivedItems?.expenses ?? []).map(x => x.expense), ...(ledger.archivedCards ?? []).flatMap(x => x.expenses)]) add(e.bankTransactionID);
+  const bankItems = [...list(ledger.bankActivity), ...archivedCards.flatMap(c => list(c.bankItems))];
+  for (const item of bankItems) {
+    add(item?.id);
+    for (const t of list(item?.transactions)) { add(t?.id); add(t?.pendingID); add(t?.accountKey); }
+  }
+  for (const e of [...ledger.expenses, ...list(ledger.archivedItems?.expenses).map(x => x?.expense), ...archivedCards.flatMap(x => list(x.expenses))]) add(e?.bankTransactionID);
+  for (const item of [
+    ...list(ledger.groceries),
+    ...list(ledger.archivedItems?.groceries),
+    ...list(ledger.archivedItems?.expenses).flatMap(expense => list(expense?.groceryLinks)),
+    ...archivedCards.flatMap(card => list(card.groceries)),
+  ]) add(item?.bankPurchaseID);
+  const recurring = [...list(ledger.recurring), ...list(ledger.archivedItems?.recurring), ...archivedCards.flatMap(card => list(card.recurring))];
+  for (const id of [...list(ledger.ignoredSubscriptionIDs), ...recurring.map(bill => bill?.bankSuggestionID)]) {
+    // Keep the account-bearing part private without hiding unrelated merchant words.
+    const firstToken = typeof id === 'string' && id.match(/^[A-Za-z0-9:_-]+/)?.[0];
+    if (firstToken && firstToken.includes(':')) privateValues.add(firstToken);
+  }
+  for (const card of archivedCards) for (const id of Object.keys(card.details ?? {})) add(id);
   for (const id of Object.keys(ledger.bankTransactionDetails ?? {})) add(id);
   return value => String(value ?? '')
     .replace(/\b(?:access[_ -]?token|refresh[_ -]?token|api[_ -]?key|password|passcode|pin|cvv|cvc|iban|routing(?:\s+number)?|(?:bank\s+)?account\s+number|card\s+number)\b\s*(?::|=|\s)\s*[^;,\n]+/gi, '[private credential]')

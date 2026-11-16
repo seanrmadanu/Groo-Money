@@ -3,10 +3,11 @@ import SwiftUI
 struct FixedExpensePicker: View {
     @Environment(LedgerStore.self) private var store
     @Binding var selection: UUID?
+    let date: Date
     var body: some View {
         Picker("Fixed expense", selection: $selection) {
             Text("Envelope purchase").tag(UUID?.none)
-            ForEach((store.ledger.fixedExpenses ?? []).filter { $0.archivedAt == nil || $0.id == selection }) {
+            ForEach(store.ledger.fixedExpenses(at: date, includeArchived: true).filter { $0.archivedAt == nil || $0.id == selection }) {
                 Text($0.name + ($0.archivedAt == nil ? "" : " (archived)")).tag(Optional($0.id))
             }
         }
@@ -15,22 +16,22 @@ struct FixedExpensePicker: View {
 
 struct BudgetFundingSummary: View {
     @Environment(LedgerStore.self) private var store
-    var detailed = true
+    var showBudgetCapacity = true
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("Money available for envelopes").font(.headline)
-            if detailed {
-                ForEach(store.ledger.activeAccounts) { account in
-                    AmountRow(label: account.name, amount: account.available)
-                }
+            Text("Money available").font(.headline)
+            if !showBudgetCapacity { Text("Current account balances").font(.caption).foregroundStyle(Ink.muted) }
+            let accounts = store.ledger.activeAccounts
+            ForEach(accounts.filter { $0.isCash != true } + accounts.filter { $0.isCash == true }) { account in
+                AmountRow(label: account.name, amount: account.available)
             }
-            if store.ledger.activeAccounts.isEmpty { Text("Add an account or cash balance in Settings to fund your budget.").font(.footnote).foregroundStyle(Ink.muted) }
-            Divider()
-            AmountRow(label: "Account balances", amount: store.ledger.available)
-            AmountRow(label: "Unpaid fixed expenses", amount: store.ledger.fixedReserve())
-            AmountRow(label: "Available for budgeting", amount: store.ledger.budgetCapacity())
-                .accessibilityIdentifier("budget-capacity")
-            if detailed { Text("Based on saved balances, including cash. Keep offline balances up to date. Add obligations you want to protect as fixed expenses below.").font(.caption).foregroundStyle(Ink.muted) }
+            if accounts.isEmpty { Text("Add an account or cash balance in Settings to fund your budget.").font(.footnote).foregroundStyle(Ink.muted) }
+            if showBudgetCapacity {
+                PaperDivider()
+                AmountRow(label: "Unpaid fixed expenses", amount: store.ledger.fixedReserve())
+                AmountRow(label: "Available for budgeting", amount: store.ledger.budgetCapacity())
+                    .accessibilityIdentifier("budget-capacity")
+            }
             if store.bankIsOffline || store.bankMessage != nil { Text("Bank information may be outdated. Review balances before allocating.").font(.caption).foregroundStyle(Ink.warning) }
         }
     }
@@ -40,50 +41,103 @@ struct FixedExpenseForm: View {
     @Environment(LedgerStore.self) private var store
     @Environment(\.dismiss) private var dismiss
     var existing: FixedExpense?
+    var month = Date()
     @State private var name = ""
     @State private var amount = ""
-    @State private var payment = false
+    @State private var paymentAccountID: UUID?
     @State private var deleting = false
     private var cents: Int64? { Money.cents(amount) }
     private var cleaned: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var currentMonth: Date { store.ledger.month(calendar: MonthlyBudgetPlan.calendar).start }
     var body: some View {
         Form {
             Section {
                 TenderField("Name, such as Rent", text: $name).accessibilityIdentifier("fixed-expense-name")
                 TenderField("Monthly amount (USD)", text: $amount, numeric: true).accessibilityIdentifier("fixed-expense-amount")
-            } footer: { Text("A monthly reserve for rent, utilities or other commitments. This sets money aside in your plan; it does not move money or record a purchase.") }
-            if let existing {
-                Section("This month") {
-                    AmountRow(label: "Payments recorded", amount: store.ledger.fixedPaid(existing))
-                    AmountRow(label: "Still reserved", amount: store.ledger.fixedOutstanding(existing))
-                    Button("Add manual payment", systemImage: "receipt") { payment = true }
-                    Text("You can also link a bank or manual purchase from Review monthly payments. Linked payments release this month's reserve, and stay out of envelope spending.").font(.caption)
+                Picker("Pay using", selection: $paymentAccountID) {
+                    Text("Any account").tag(UUID?.none)
+                    ForEach(store.ledger.activeAccounts) { account in
+                        Text(account.name).tag(Optional(account.id))
+                    }
+                    if let paymentAccountID, !store.ledger.activeAccounts.contains(where: { $0.id == paymentAccountID }) {
+                        Text("Account unavailable").tag(Optional(paymentAccountID))
+                    }
                 }
-                Section { Button("Delete Fixed Expense", role: .destructive) { deleting = true } }
+            } footer: { Text("This reserve applies to \(month.formatted(.dateTime.month(.wide).year())).") }
+            if let existing, let latest = store.ledger.fixedExpenses(at: month, includeArchived: true).first(where: { $0.id == existing.id }) {
+                Section {
+                    AmountRow(label: "Payments recorded", amount: store.ledger.fixedPaid(latest, at: month))
+                    let pending = store.ledger.fixedPending(latest, at: month)
+                    if pending > 0 { AmountRow(label: "Pending payments", amount: pending) }
+                    AmountRow(label: "Still reserved", amount: store.ledger.fixedOutstanding(latest, at: month))
+                    if latest.archivedAt == nil && latest.paidExternally == true {
+                        Button("Undo paid status", systemImage: "arrow.uturn.backward") {
+                            store.update { try $0.setFixedExpensePaid(latest.id, paid: false, in: month) }
+                        }
+                    }
+                } header: {
+                    Text(month, format: Date.FormatStyle(calendar: MonthlyBudgetPlan.calendar).month(.wide).year())
+                }
+                if latest.archivedAt == nil && month <= currentMonth {
+                    Section {
+                        Text("Link transaction").font(.subheadline.weight(.semibold))
+                        let accounts = store.ledger.activeAccounts
+                        ForEach(accounts.filter { $0.isCash != true } + accounts.filter { $0.isCash == true }) { account in
+                            NavigationLink {
+                                BankActivityView(accountID: account.id, paymentTarget: .init(fixedID: latest.id, month: month))
+                            } label: {
+                                Label(account.name, systemImage: account.isCash == true ? "banknote" : "creditcard")
+                            }
+                        }
+                        if accounts.isEmpty { Text("Add an account in Settings to link its transactions.") }
+                    } header: {
+                        Text("Paid from")
+                    } footer: {
+                        Text("Link one or more existing transactions from an account.")
+                    }
+                }
+                if latest.archivedAt == nil {
+                    Section { Button("Delete Fixed Expense", role: .destructive) { deleting = true } }
+                }
             }
         }.paperForm().navigationTitle(existing == nil ? "Add Fixed Expense" : "Fixed Expense").navigationBarTitleDisplayMode(.inline)
-            .onAppear { if let existing { name = existing.name; amount = Money.input(existing.amount) } }
+            .onAppear {
+                if let existing {
+                    name = existing.name
+                    amount = Money.input(existing.amount)
+                    paymentAccountID = existing.paymentAccountID
+                }
+            }
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Save") {
                         guard let cents else { return }
-                        var fixed = existing ?? FixedExpense(name: cleaned, amount: cents)
-                        fixed.name = cleaned; fixed.amount = cents
-                        if store.update({ try $0.saveFixedExpense(fixed) }) { dismiss() }
-                    }.disabled(cleaned.isEmpty || cleaned.count > 80 || (cents ?? 0) <= 0)
+                        if store.update({ ledger in
+                            var fixed = FixedExpense(name: cleaned, amount: cents)
+                            if let existing {
+                                guard let latest = ledger.fixedExpenses(at: month).first(where: { $0.id == existing.id }) else {
+                                    throw LedgerError.staleEdit
+                                }
+                                fixed = latest
+                            }
+                            fixed.name = cleaned
+                            fixed.amount = cents
+                            fixed.paymentAccountID = paymentAccountID
+                            try ledger.saveFixedExpense(fixed, for: month)
+                        }) { dismiss() }
+                    }.disabled(existing?.archivedAt != nil || cleaned.isEmpty || cleaned.count > 80 || (cents ?? 0) <= 0)
                         .accessibilityIdentifier("save-fixed-expense")
-                }
-            }
-            .sheet(isPresented: $payment) {
-                if let existing {
-                    NavigationStack { ExpenseForm(initialAmount: Money.input(store.ledger.fixedOutstanding(existing)), initialCategory: store.ledger.categories.first(where: { $0.symbol == "house" })?.id ?? store.ledger.categories.first?.id, initialMerchant: existing.name, initialFixedExpenseID: existing.id) }
                 }
             }
             .confirmationDialog("Delete this fixed expense?", isPresented: $deleting, titleVisibility: .visible) {
                 Button("Delete", role: .destructive) {
-                    if let existing, store.update({ ledger in
-                        if let index = ledger.fixedExpenses?.firstIndex(where: { $0.id == existing.id }) { ledger.fixedExpenses?[index].archivedAt = Date() }
+                    if store.update({ ledger in
+                        guard let existing, var fixed = ledger.fixedExpenses(at: month).first(where: { $0.id == existing.id }) else {
+                            throw LedgerError.staleEdit
+                        }
+                        fixed.archivedAt = Date()
+                        try ledger.saveFixedExpense(fixed, for: month)
                     }) { dismiss() }
                 }
                 Button("Cancel", role: .cancel) {}
@@ -105,12 +159,15 @@ struct MonthlyPaymentsReview: View {
         let suggestions = store.ledger.suggestedPurchases(in: interval)
         List {
             Section {
-                HStack {
-                    Button { offset -= 1 } label: { Image(systemName: "chevron.left").frame(minWidth: 44, minHeight: 44) }.accessibilityLabel("Previous payment month")
-                    Spacer(); Text(date.formatted(.dateTime.month(.wide).year())).font(.headline); Spacer()
-                    Button { offset += 1 } label: { Image(systemName: "chevron.right").frame(minWidth: 44, minHeight: 44) }
-                        .disabled(interval.end > Date()).accessibilityLabel("Next payment month")
-                }.buttonStyle(.borderless)
+                PaperPeriodHeader {
+                    PaperMonthTitle(month: date)
+                } controls: {
+                    HStack(spacing: 0) {
+                        PaperPeriodArrow(symbol: "chevron.backward", label: "Previous payment month") { offset -= 1 }
+                        PaperPeriodArrow(symbol: "chevron.forward", label: "Next payment month") { offset += 1 }
+                            .disabled(interval.end > Date())
+                    }
+                }
                 AmountRow(label: "Posted spending", amount: entries.reduce(0) { $0 + $1.amount })
                 Text("Review purchases individually, choose an envelope, or link a fixed expense. Transfers, credits and pending bank entries are excluded. Matching a manual receipt keeps it from being counted twice.").font(.footnote).foregroundStyle(.secondary)
                 if !suggestions.isEmpty {
@@ -121,7 +178,7 @@ struct MonthlyPaymentsReview: View {
                     Text("Suggestions use the bank's category and your existing envelopes. Purchases with uncertain receipt matches stay for individual review.").font(.caption)
                 }
                 if let result { Text(result).font(.footnote).foregroundStyle(Ink.green) }
-            }
+            }.paperListRows()
             Section("Purchases") {
                 if entries.isEmpty { Text("No posted purchases in this month.") }
                 ForEach(entries) { entry in
@@ -131,17 +188,19 @@ struct MonthlyPaymentsReview: View {
                                 Text(entry.merchant).font(.headline)
                                 AssistantBadge(origin: entry.assistantOrigin, edited: entry.assistantLastEdit)
                                 Text(entry.date.formatted(.dateTime.day().month(.wide).year())).font(.caption).foregroundStyle(.secondary)
-                                if let fixed = store.ledger.fixedExpenses?.first(where: { $0.id == entry.fixedExpenseID }) { Text("Fixed expense · " + fixed.name).font(.caption).foregroundStyle(Ink.green) }
-                                else if let category = store.ledger.categories.first(where: { $0.id == entry.categoryID }) { Text(category.name).font(.caption).foregroundStyle(.secondary) }
-                                else if let transaction = transaction(entry), let suggested = store.ledger.suggestedCategory(for: transaction) { Text("Suggested: " + suggested.name).font(.caption).foregroundStyle(Ink.green) }
+                                if let fixed = store.ledger.fixedExpenses(at: entry.date, includeArchived: true).first(where: { $0.id == entry.fixedExpenseID }) { Text("Fixed expense · " + fixed.name).font(.caption).foregroundStyle(Ink.green) }
+                                else if let category = store.ledger.categories.first(where: { $0.id == entry.categoryID }) {
+                                    Text(entry.expenseID == nil ? "Suggested: " + category.name : category.name).font(.caption).foregroundStyle(.secondary)
+                                }
                                 else { Text("Choose an envelope").font(.caption).foregroundStyle(Ink.warning) }
                             }
                             Spacer(minLength: 8); Text(Money.format(entry.amount)).monospacedDigit(); Image(systemName: "chevron.right").font(.caption)
                         }.foregroundStyle(Ink.green).padding(.vertical, 5)
                     }.accessibilityIdentifier("review-payment-" + entry.id)
                 }
-            }
-        }.paperForm().navigationTitle("Monthly Payments").navigationBarTitleDisplayMode(.inline)
+            }.paperListRows()
+        }.paperForm().paperTitle("Monthly Payments")
+            .pullToRefresh(.planning)
             .sheet(item: $bank) { transaction in NavigationStack { ReviewBankPurchase(transaction: transaction) } }
             .sheet(item: $manual) { expense in NavigationStack { ExpenseDetail(expense: expense) } }
     }

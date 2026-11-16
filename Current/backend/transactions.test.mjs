@@ -7,6 +7,58 @@ import { vaultStorage } from './vault-storage.mjs';
 const transaction = (id, more = {}) => ({ transaction_id: id, account_id: 'checking', amount: 3.29, iso_currency_code: 'USD', date: '2026-10-21', name: 'Coffee', pending: false, personal_finance_category: { primary: 'FOOD_AND_DRINK' }, ...more });
 const page = (added = [], more = {}) => ({ added, modified: [], removed: [], has_more: false, next_cursor: 'next', ...more });
 
+const merchantLogo = 'https://plaid-merchant-logos.plaid.com/coffee_1.png';
+const counterpartyLogo = 'https://plaid-counterparty-logos.plaid.com/coffee_1.png';
+
+test('transaction logos use Plaid assets for the displayed merchant only', () => {
+  const normalize = fields => normalizeTransaction(transaction('coffee', fields), 'bank', 'production');
+  assert.equal(normalize({ logo_url: merchantLogo }).merchantLogoURL, merchantLogo);
+  for (const url of ['https://other.example/coffee.png', merchantLogo + '?token=private', merchantLogo.replace('https:', 'http:')]) {
+    assert.equal(normalize({ logo_url: url }).merchantLogoURL, undefined);
+  }
+  const coffee = { name: 'Coffee', logo_url: counterpartyLogo, confidence_level: 'HIGH' };
+  assert.equal(normalize({ counterparties: [coffee] }).merchantLogoURL, counterpartyLogo);
+  assert.equal(normalize({ merchant_name: 'Another Shop', counterparties: [coffee] }).merchantLogoURL, undefined);
+  assert.equal(normalize({ counterparties: [{ ...coffee, confidence_level: 'LOW' }] }).merchantLogoURL, undefined);
+});
+
+test('existing bank history gains logos without changing saved transactions or the incremental cursor', async () => {
+  const date = new Date().toISOString().slice(0, 10);
+  const prior = normalizeTransaction(transaction('coffee', { date }), 'bank', 'production');
+  const old = normalizeTransaction(transaction('old', { date }), 'bank', 'production');
+  const item = { id: 'bank', token: 'private', transactionCursor: 'saved', transactions: [prior, old] };
+  const endpoints = [];
+  const provider = async (endpoint, body) => {
+    endpoints.push(endpoint);
+    if (endpoint === '/transactions/sync') {
+      assert.equal(body.cursor, endpoints.length === 1 ? 'saved' : 'next');
+      return page([], { removed: [{ transaction_id: 'old' }] });
+    }
+    assert.equal(endpoint, '/transactions/get');
+    assert.equal(body.start_date, date);
+    assert.equal(body.options.offset, 0);
+    return { total_transactions: 2, transactions: [
+      transaction('coffee', { date, amount: 9.99, logo_url: merchantLogo }),
+      transaction('old', { date, logo_url: merchantLogo }),
+    ] };
+  };
+  const enriched = await syncItem(item, 'production', provider);
+  assert.equal(enriched.transactionCursor, 'next');
+  assert.deepEqual(enriched.transactions, [{ ...prior, merchantLogoURL: merchantLogo }]);
+  assert.deepEqual(await syncItem(enriched, 'production', provider).then(result => result.transactions), enriched.transactions);
+  assert.deepEqual(endpoints, ['/transactions/sync', '/transactions/get', '/transactions/sync']);
+});
+
+test('modified transactions keep an existing logo only while the merchant matches', async () => {
+  const item = { id: 'bank', token: 'private', transactionCursor: 'saved', merchantLogoHistoryReady: true,
+    transactions: ['same', 'changed'].map(id => normalizeTransaction(transaction(id, { logo_url: merchantLogo }), 'bank', 'production')) };
+  const refreshed = await syncItem(item, 'production', async () => page([], { modified: [
+    transaction('same', { name: 'COFFEE', amount: 8 }), transaction('changed', { name: 'Another Shop' }),
+  ] }));
+  assert.equal(refreshed.transactions[0].merchantLogoURL, merchantLogo);
+  assert.equal(refreshed.transactions[1].merchantLogoURL, undefined);
+});
+
 test('sync replaces pending, applies modifications/removals, preserves refund signs and transfers', async () => {
  const item = { id: 'bank', token: 'secret', transactionCursor: 'start', transactions: ['pending','removed','modified'].map(id => normalizeTransaction(transaction(id), 'bank', 'production')) };
  const result = await syncItem(item, 'production', async (_, input) => {

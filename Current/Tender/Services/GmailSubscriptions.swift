@@ -39,6 +39,8 @@ final class GmailSubscriptions: NSObject, ASWebAuthenticationPresentationContext
     init(scope: String = "legacy") { self.scope = scope; super.init() }
     private func scoped(_ email: String) -> String { scope == "legacy" ? email : scope + ":" + email }
     var busy = false
+    @ObservationIgnored private var scanning = false
+    @ObservationIgnored private var scanWaiters: [CheckedContinuation<Void, Never>] = []
     var message: String?
     private var session: ASWebAuthenticationSession?
     private var lastAttempt: Date?
@@ -66,7 +68,7 @@ final class GmailSubscriptions: NSObject, ASWebAuthenticationPresentationContext
         if let values { request.httpMethod = "POST"; request.httpBody = form(values); request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type") }
         let session = URLSession(configuration: .ephemeral)
         defer { session.invalidateAndCancel() }
-        let (data, response) = try await session.data(for: request)
+        let (data, response) = try await TenderTrace.data(for: request, in: session, operation: .gmailHTTP)
         guard let response = response as? HTTPURLResponse, (200..<300).contains(response.statusCode), data.count < 5_000_000 else {
             throw BankError.message("Google could not complete this request. Retry, or reconnect the email address if access expired.")
         }
@@ -78,6 +80,9 @@ final class GmailSubscriptions: NSObject, ASWebAuthenticationPresentationContext
     }
     func connect(store: LedgerStore) async {
         guard configured, !busy, store.storageHealthy, !store.bankMaintenance, !store.ledger.isDemo else { message = "Gmail setup is not configured in this build yet."; return }
+        let trace = TenderTrace.begin(.gmailConnect)
+        var outcome = TenderTraceOutcome.failed
+        defer { trace.end(outcome) }
         busy = true; message = nil; defer { busy = false; session = nil }
         do {
             let state = try randomToken(), verifier = try randomToken()
@@ -110,6 +115,7 @@ final class GmailSubscriptions: NSObject, ASWebAuthenticationPresentationContext
                 if !ledger.subscriptionMailboxes!.contains(where: { $0.id == email }) { ledger.subscriptionMailboxes!.append(SubscriptionMailbox(id: email)) }
             }) { try? GmailKeys.remove(scoped(email)); return }
             message = "Connected \(email). Tap Check Emails to find suggestions."
+            outcome = .success
         } catch { message = error.localizedDescription }
     }
     private func access(_ email: String) async throws -> String {
@@ -145,15 +151,27 @@ final class GmailSubscriptions: NSObject, ASWebAuthenticationPresentationContext
         }
         var id: String; var internalDate: String?; var payload: Part
     }
-    func refresh(store: LedgerStore, force: Bool = false) async {
+    func refresh(store: LedgerStore, force: Bool = false, waitForInFlight: Bool = false) async {
         #if DEBUG
         if ProcessInfo.processInfo.arguments.contains("--ui-testing") { return }
         #endif
+        if scanning && waitForInFlight {
+            await withCheckedContinuation { scanWaiters.append($0) }
+            return
+        }
         guard !busy, configured, store.storageHealthy, !store.bankMaintenance, !store.ledger.isDemo,
               !(store.ledger.subscriptionMailboxes ?? []).isEmpty,
               force || Date().timeIntervalSince(lastAttempt ?? .distantPast) > 900 else { return }
-        busy = true; lastAttempt = Date(); message = nil; defer { busy = false }
+        busy = true; scanning = true; lastAttempt = Date(); message = nil
+        defer {
+            busy = false
+            scanning = false
+            for waiter in scanWaiters { waiter.resume() }
+            scanWaiters.removeAll()
+        }
+        let trace = TenderTrace.begin(.gmailScan)
         var failures: [String] = []
+        defer { trace.end(failures.isEmpty ? .success : .failed) }
         for mailbox in store.ledger.subscriptionMailboxes ?? [] {
             do {
                 let token = try await access(mailbox.id)

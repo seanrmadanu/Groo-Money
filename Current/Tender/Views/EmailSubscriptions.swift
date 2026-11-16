@@ -33,16 +33,20 @@ struct EmailSubscriptionsView: View {
                 if pending.isEmpty { Text("No new notices. Connect an address or paste an email to get started.") }
                 ForEach(pending) { email in
                     Button { review = email } label: {
-                        VStack(alignment: .leading, spacing: 5) {
-                            Text(email.kind == "cancellation" ? "Cancellation detected" : email.kind == "trial" ? "Possible free trial" : "Possible renewal").font(.headline)
-                            Text(email.subject).lineLimit(3)
-                            Text(email.mailbox).font(.caption).foregroundStyle(Ink.muted)
+                        HStack(alignment: .top, spacing: 12) {
+                            MerchantBadge(name: email.merchant, logoURL: store.merchantLogoURL(for: email.merchant))
+                            VStack(alignment: .leading, spacing: 5) {
+                                Text(email.kind == "cancellation" ? "Cancellation detected" : email.kind == "trial" ? "Possible free trial" : "Possible renewal").font(.headline)
+                                Text(email.subject).lineLimit(3)
+                                Text(email.mailbox).font(.caption).foregroundStyle(Ink.muted)
+                            }
                         }
                     }
                 }
             }
             Section { Text("Email content can be wrong or misleading. Sender names are not proof of identity. Review dates, prices and service names before confirming. Tender does not open email links, send mail, or cancel services for you. Disconnect stops this device's access; your Google Account lets you revoke the grant entirely.").font(.footnote) }
         }.paperForm().navigationTitle("Subscription Emails")
+            .pullToRefresh(.subscriptionEmails)
             .confirmationDialog("Allow optional Gmail scanning?", isPresented: $consent, titleVisibility: .visible) {
                 Button("Continue to Google") { Task { await store.gmail.connect(store: store) } }
             } message: { Text("Google's read-only permission can read your mailbox, not only receipts. Tender searches up to 500 matching messages from the last year per address, parses them on this iPhone, and saves only review details—not full bodies or attachments. Details are included in backups you explicitly export. Each address connects separately.") }

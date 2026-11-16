@@ -6,6 +6,7 @@ enum SettingsRoute: Hashable { case profile, aiConnections, accounts, updates, a
 struct SettingsView: View {
     @Environment(AccountAuth.self) private var auth
     @State private var resetting = false
+    @State private var previewingLoadingScreen = false
     @Environment(LedgerStore.self) private var store
     var body: some View {
         Form {
@@ -13,42 +14,77 @@ struct SettingsView: View {
                 NavigationLink { ProfileSettingsView() } label: { ProfileIdentityHeader() }
                     .accessibilityIdentifier("profile-settings-header")
                     .listRowInsets(EdgeInsets())
-            }
+            }.paperListRows()
             Section("Signed in") {
                 Text(auth.email)
                 Button("Sign Out", role: .destructive) { auth.signOut() }
                     .disabled(auth.busy || store.gmail.busy || store.bankUpdating || store.bankMaintenance)
                 if let message = auth.message { Text(message).font(.caption) }
-            }
+            }.paperListRows()
             Section("Your money") {
                 NavigationLink { AccountForm() } label: { Label("Accounts & Cash Wallet", systemImage: "wallet.bifold") }
                 NavigationLink { EmailSubscriptionsView() } label: { Label("Subscription Emails", systemImage: "envelope") }
                 NavigationLink { AIConnectionsView() } label: { Label("AI Connections", systemImage: "sparkles") }.accessibilityIdentifier("ai-connections-settings")
-            }
+            }.paperListRows()
             Section("Preferences") {
                 NavigationLink { ProfileSettingsView() } label: { Label("Profile", systemImage: "person.crop.square") }
                     .accessibilityIdentifier("profile-settings")
                 NavigationLink { UpdateSettingsView() } label: { Label("Bank Updates & Reminders", systemImage: "arrow.triangle.2.circlepath") }
-                NavigationLink { ShortcutSettingsView() } label: { Label("Shopping Shortcut", systemImage: "hand.tap") }
-            }
+                NavigationLink { ShortcutSettingsView() } label: { Label("Quick Actions Shortcut", systemImage: "hand.tap") }
+                NavigationLink { NovaSettingsView() } label: { Label("Hey Nova", systemImage: "waveform.circle") }
+                    .accessibilityIdentifier("nova-settings")
+                Button("Preview Loading Screen", systemImage: "eye") { previewingLoadingScreen = true }
+                    .accessibilityIdentifier("preview-loading-screen")
+            }.paperListRows()
             Section("Your data") {
                 NavigationLink { ArchiveSettingsView() } label: { Label("Archive", systemImage: "archivebox") }
                 NavigationLink { BackupSettingsView() } label: { Label("Backup & Restore", systemImage: "icloud") }
                 NavigationLink { PrivacySettingsView() } label: { Label("Privacy & Delete Data", systemImage: "lock.shield") }
                 Button(role: .destructive) { resetting = true } label: { Label("Reset App", systemImage: "arrow.counterclockwise") }
                 if store.ledger.isDemo { NavigationLink("Review Old Sample Data") { SampleCleanupView() } }
-            }
-            Section { Text("Your ledger is stored on this device for this account. Gmail access is optional. Connect your bank through Plaid for bank updates, or keep accounts and cash up to date manually.").font(.footnote).foregroundStyle(.secondary) }
+            }.paperListRows()
             Section {
                 LabeledContent("Version", value: "\(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "—") (\(Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "—"))")
                     .accessibilityElement(children: .combine)
                     .accessibilityIdentifier("installed-app-version")
-            }
-        }.paperForm().navigationTitle("Settings")
+            }.paperListRows()
+        }.paperForm().paperTitle("Settings")
+            .pullToRefresh(.settings)
             .task { await auth.loadProfileIfNeeded() }
+            .fullScreenCover(isPresented: $previewingLoadingScreen) {
+                LedgerLoadingView()
+                    .overlay(alignment: .topTrailing) {
+                        Button("Done") { previewingLoadingScreen = false }
+                            .buttonStyle(.bordered)
+                            .controlSize(.large)
+                            .padding(16)
+                            .accessibilityIdentifier("dismiss-loading-preview")
+                    }
+            }
             .sheet(isPresented: $resetting) { NavigationStack { PrivacySettingsView(resetApp: true).toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { resetting = false } } } } }
     }
 }
+
+private struct NovaSettingsView: View {
+    var body: some View {
+        Form {
+            Section {
+                Text("1. In Shortcuts, create a shortcut with Tender’s Wake Nova action.")
+                Text("2. In iPhone Settings, go to Accessibility → Vocal Shortcuts and add your Wake Nova shortcut.")
+                Text("3. Enter ‘Hey Nova’ and repeat it when your iPhone asks.")
+                Link("Open Shortcuts", destination: URL(string: "shortcuts://")!)
+            } header: { Text("Wake Nova with your voice") }
+              footer: { Text("Your iPhone recognizes the phrase. Tender then listens on-device for one request and shows a blue border while the mic is active.") }
+            .paperListRows()
+            Section {
+                Button("Try Nova", systemImage: "mic") {
+                    TenderVoiceRequest.shared.open(startsListening: true)
+                }.accessibilityIdentifier("try-nova")
+            }.paperListRows()
+        }.paperForm().navigationTitle("Hey Nova")
+    }
+}
+
 struct UpdateSettingsView: View {
     @Environment(LedgerStore.self) private var store
     var body: some View {
@@ -66,18 +102,41 @@ struct UpdateSettingsView: View {
                     }
                     if saved { Task { await store.refreshReminders() } }
                 })).accessibilityIdentifier("app-reminders-enabled")
-                Text("Shopping reminders arrive one hour before the time you confirm. Recurring payment reminders arrive the previous day at 9 AM. iOS controls delivery; Tender schedules the nearest 60 future reminders.")
+                Text("Shopping reminders arrive one hour before the time you confirm. Subscription and trial reminders arrive at 9 AM on the day you choose. Tender schedules the nearest 60 future reminders.")
                 Button("Enable Notifications") { Task { _ = await store.enableReminders(); await store.refreshReminders() } }
             } header: { Text("Reminders") }
         }.paperForm().navigationTitle("Updates & Reminders")
+            .pullToRefresh(.accounts)
     }
 }
 struct ShortcutSettingsView: View {
+    @AppStorage(QuickActionsIntent.setupKey) private var setupComplete = false
+    @Environment(\.dismiss) private var dismiss
+    var onTryShopping: (() -> Void)? = nil
+
     var body: some View {
         Form {
-            Text("1. In Shortcuts, create a shortcut using Tender → Open Shopping Mode.\n\n2. Open iPhone Settings → Accessibility → Touch → Back Tap → Triple Tap.\n\n3. Select your shortcut.")
-            Text("You can also use tender://shopping in an Open URLs action.").font(.footnote)
-        }.paperForm().navigationTitle("Shopping Shortcut")
+            Section("Back Tap") {
+                Text("1. In Shortcuts, create a shortcut and add the Open Tender Quick Actions action.")
+                Text("2. In iPhone Settings, open Accessibility → Touch → Back Tap and choose Double Tap or Triple Tap.")
+                Text("3. Select the shortcut you created, then tap the back of your iPhone to try it.")
+                Link("Open Shortcuts", destination: URL(string: "shortcuts://")!)
+            }.paperListRows()
+            Section {
+                if setupComplete {
+                    Label("Setup complete", systemImage: "checkmark.circle.fill")
+                } else {
+                    Button("Mark setup complete", systemImage: "checkmark.circle") {
+                        setupComplete = true
+                        dismiss()
+                    }.accessibilityIdentifier("complete-quick-access-setup")
+                }
+                if let onTryShopping {
+                    Button("Try Shopping Mode", systemImage: "basket", action: onTryShopping)
+                        .accessibilityIdentifier("open-shopping")
+                }
+            }.paperListRows()
+        }.paperForm().navigationTitle("Quick Actions Shortcut")
     }
 }
 struct BackupSettingsView: View {
@@ -109,6 +168,7 @@ struct BackupSettingsView: View {
                 }
             } footer: { Text("Analysis exports omit attachment files. Exports contain financial information; bank access tokens are never included.") }
         }.paperForm().navigationTitle("Backup & Restore")
+            .pullToRefresh(.ledger)
             .fileExporter(isPresented: $exporter, document: document, contentType: type, defaultFilename: filename) { result in
                 switch result { case .success: saved = "Backup/export saved to your selected location."; case .failure: store.error = "The file could not be saved. Try another Files location." }
             }
@@ -139,7 +199,7 @@ struct PrivacySettingsView: View {
     var body: some View {
         Form {
             Section("Protection") {
-                Text("Bank credentials stay in the encrypted backend vault. Device access uses Keychain; ledger and receipt files use iOS file protection. Photo recognition and this app’s shopping speech recognition run on device.")
+                Text("Bank credentials stay in the encrypted backend vault. Device access uses Keychain, and ledger and receipt files use iOS file protection. Photo recognition and Tender’s dictation run on device.")
                 Text("AI Connections is optional. Approved assistants can use your shared app information, including bank names and balances. Bank account/card numbers and connection credentials are excluded from AI tools. Receipt and profile-photo files stay on this device. Your exported backups follow your own storage settings.").font(.footnote)
             }
             Section {
@@ -151,6 +211,7 @@ struct PrivacySettingsView: View {
                 if let message { Text(message).font(.footnote) }
             } footer: { Text("Bank wipe revokes saved bank connections and removes linked accounts, their expense records, imported activity and local recovery copies. Delete All also removes manual records, photos, email suggestions and Gmail credentials on this device. Revoke Google access in your Google Account to remove the grant entirely. Reset signs you out; it does not delete your Firebase account. Independently exported backups remain yours to delete in Files.") }
         }.paperForm().navigationTitle(resetApp ? "Reset App" : "Privacy & Delete Data")
+            .pullToRefresh(.settings)
             .onAppear { if resetApp { bankOnly = false } }
             .confirmationDialog(remoteAccessUnknown ? "Delete device data? Old remote bank access cannot be revoked without connection settings." : bankOnly ? "Wipe bank data and revoke access?" : "Delete all Tender data and revoke bank access?", isPresented: $confirm, titleVisibility: .visible) {
                 Button("Save Backup, Then Delete", role: .destructive) {
@@ -190,6 +251,7 @@ struct PrivacySettingsView: View {
 struct ArchiveSettingsView: View {
     @Environment(LedgerStore.self) private var store
     var body: some View {
+        let fixedMonths = (store.ledger.monthlyFixedExpenses ?? [:]).filter { $0.value.contains { $0.archivedAt != nil } }
         List {
             Section { Text("Restore items you removed from Tender. Restoring a manual expense reapplies its balance deduction only while its original balance snapshot is still current.").font(.footnote) }
             Section("Envelopes") {
@@ -208,7 +270,18 @@ struct ArchiveSettingsView: View {
                 ForEach((store.ledger.fixedExpenses ?? []).filter { $0.archivedAt != nil }) { fixed in
                     restoreRow(fixed.name) { _ = store.update { ledger in if let index = ledger.fixedExpenses?.firstIndex(where: { $0.id == fixed.id }) { ledger.fixedExpenses?[index].archivedAt = nil } } }
                 }
-                if !(store.ledger.fixedExpenses ?? []).contains(where: { $0.archivedAt != nil }) { Text("No archived fixed expenses").foregroundStyle(.secondary) }
+                ForEach(fixedMonths.keys.sorted(), id: \.self) { month in
+                    ForEach((fixedMonths[month] ?? []).filter { $0.archivedAt != nil }) { fixed in
+                        restoreRow(fixed.name + " · " + month) {
+                            _ = store.update { ledger in
+                                if let index = ledger.monthlyFixedExpenses?[month]?.firstIndex(where: { $0.id == fixed.id }) {
+                                    ledger.monthlyFixedExpenses?[month]?[index].archivedAt = nil
+                                }
+                            }
+                        }
+                    }
+                }
+                if fixedMonths.isEmpty && !(store.ledger.fixedExpenses ?? []).contains(where: { $0.archivedAt != nil }) { Text("No archived fixed expenses").foregroundStyle(.secondary) }
             }
             Section("Subscriptions & recurring payments") {
                 ForEach(store.ledger.archivedItems?.recurring ?? []) { item in
@@ -233,6 +306,7 @@ struct ArchiveSettingsView: View {
                 if !store.ledger.accounts.contains(where: { $0.isArchived == true }) { Text("No archived accounts").foregroundStyle(.secondary) }
             }
         }.paperForm().navigationTitle("Archive")
+            .pullToRefresh(.ledger)
     }
     private func restoreRow(_ name: String, action: @escaping () -> Void) -> some View {
         HStack {
@@ -279,6 +353,7 @@ struct ArchivedCardDetailView: View {
             Section("Related groceries") { ForEach(history?.groceries ?? []) { Text($0.name) } }
             Section("Related recurring payments") { ForEach(history?.recurring ?? []) { Text($0.name) } }
         }.paperForm().navigationTitle(account?.name ?? "Archived card")
+            .pullToRefresh(.ledger)
             .quickLookPreview($preview)
     }
 }

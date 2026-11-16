@@ -11,46 +11,64 @@ struct BudgetView: View {
     @State private var editingAllocations = false
     @State private var addingFixed = false
     @State private var editingFixed: FixedExpense?
+    @State private var selectedMonth: Date?
+    @State private var managingFixed = false
+    @State private var selectedFixed = Set<UUID>()
+
     var body: some View {
-        PaperScreen {
-            SectionHeading(title: "Give your money a purpose.", subtitle: "Monthly envelopes · \(Date().formatted(.dateTime.month(.wide)))")
-            PaperCard { BudgetFundingSummary(detailed: false) }
+        let now = Date()
+        let currentMonth = store.ledger.month(at: now, calendar: MonthlyBudgetPlan.calendar).start
+        let month = selectedMonth ?? currentMonth
+        let interval = store.ledger.month(at: month, calendar: MonthlyBudgetPlan.calendar)
+        let plan = store.ledger.budgetPlan(at: month, now: now)
+        let fixedExpenses = store.ledger.fixedExpenses(at: month).sorted {
+            $0.amount == $1.amount ? $0.name.localizedStandardCompare($1.name) == .orderedAscending : $0.amount > $1.amount
+        }
+        let fundingLimit = store.ledger.budgetPlanFundingLimit(for: month, now: now)
+        let assigned = store.ledger.allocatedToEnvelopes(in: plan)
+        let spending = SpendingSummary(entries: store.ledger.spendingEntries(in: interval))
+        let canEditAllocation = selecting || month != currentMonth
+        BudgetOverviewScreen {
+            BudgetMonthHeader(month: month, currentMonth: currentMonth) { selectMonth($0, currentMonth: currentMonth) }
+        } content: {
+            BudgetAllocationSummary(total: plan.total, assigned: assigned, canEdit: canEditAllocation, showPencil: selecting) {
+                editingAllocations = true
+            }
+            PaperCard { BudgetFundingSummary(showBudgetCapacity: month == currentMonth) }
+            allocationDetails(plan, assigned: assigned, spending: spending, interval: interval, fundingLimit: fundingLimit)
             PaperCard {
-                HStack { Text("Fixed expenses").font(.headline); Spacer(); Button("Add", systemImage: "plus") { addingFixed = true }.accessibilityIdentifier("add-fixed-expense") }
-                if store.ledger.activeFixedExpenses.isEmpty { Text("Reserve rent, utilities and other monthly commitments before allocating to envelopes.").font(.subheadline).foregroundStyle(Ink.muted) }
-                ForEach(store.ledger.activeFixedExpenses) { fixed in
-                    Button { editingFixed = fixed } label: {
-                        HStack { VStack(alignment: .leading, spacing: 4) { HStack { Text(fixed.name); AssistantBadge(origin: fixed.assistantOrigin, edited: fixed.assistantLastEdit) }; Text("\(Money.format(store.ledger.fixedPaid(fixed))) paid this month").font(.caption).foregroundStyle(Ink.muted) }; Spacer(); Text(Money.format(store.ledger.fixedOutstanding(fixed))).monospacedDigit(); Image(systemName: "chevron.right").font(.caption) }.frame(minHeight: 44)
-                    }.buttonStyle(.plain)
+                HStack {
+                    Text("Fixed expenses").font(.headline)
+                    Spacer()
+                    if managingFixed {
+                        Button("Paid", systemImage: "checkmark") {
+                            if store.update({ ledger in
+                                for id in selectedFixed { try ledger.setFixedExpensePaid(id, paid: true, in: month) }
+                            }) { selectedFixed.removeAll() }
+                        }.disabled(selectedFixed.isEmpty)
+                        Button("Add", systemImage: "plus") { addingFixed = true }
+                            .accessibilityIdentifier("add-fixed-expense")
+                        Button("Done") { managingFixed = false; selectedFixed.removeAll() }
+                    } else {
+                        Button("Edit") { managingFixed = true }
+                            .accessibilityIdentifier("edit-fixed-expenses")
+                    }
+                }
+                if fixedExpenses.isEmpty {
+                    Text("No fixed expenses planned for this month.").font(.subheadline).foregroundStyle(Ink.muted)
+                }
+                PaperRows(items: fixedExpenses) { fixed in
+                    fixedExpenseRow(fixed, month: month, canPay: month <= currentMonth)
                 }
             }
-            NavigationLink { MonthlyPaymentsReview() } label: { Label("Review monthly payments", systemImage: "list.bullet.rectangle").frame(minHeight: 44) }.accessibilityIdentifier("review-monthly-payments")
-            PaperCard {
-                Button { editingAllocations = true } label: {
-                    HStack(spacing: 12) {
-                        AmountRow(label: "Total monthly allocation", amount: store.ledger.monthlyBudget)
-                        Image(systemName: "pencil").frame(width: 24).opacity(selecting ? 1 : 0)
-                    }.frame(minHeight: 44)
-                }.buttonStyle(.plain).disabled(!selecting)
-                    .accessibilityLabel("Total monthly allocation, \(Money.format(store.ledger.monthlyBudget))")
-                    .accessibilityHint("Change your overall monthly budget and envelope allocations.")
-                    .accessibilityIdentifier("edit-monthly-allocations")
-                AmountRow(label: "Remaining this month", amount: store.ledger.monthlyBudget - store.ledger.envelopeSpent(in: store.ledger.month()))
-                    .accessibilityIdentifier("monthly-budget-remaining")
-                AmountRow(label: "Allocated to envelopes", amount: store.ledger.allocatedToEnvelopes)
-                    .accessibilityIdentifier("monthly-envelope-total")
-                AmountRow(label: store.ledger.unallocatedBudget < 0 ? "Overallocated by" : "Available to allocate",
-                          amount: abs(store.ledger.unallocatedBudget), warning: store.ledger.unallocatedBudget < 0)
-                    .accessibilityIdentifier("monthly-unallocated")
-                if store.ledger.monthlyBudget > store.ledger.budgetCapacity() || store.ledger.allocatedToEnvelopes > store.ledger.budgetCapacity() {
-                    Text("Your saved plan exceeds the funds currently available. Edit allocations to bring it within the available balance.").font(.footnote).foregroundStyle(Ink.warning)
-                }
+            if month <= currentMonth {
+                NavigationLink { MonthlyPaymentsReview(initialMonth: month) } label: { Label("Review monthly payments", systemImage: "list.bullet.rectangle").frame(minHeight: 44) }.accessibilityIdentifier("review-monthly-payments")
             }
             ForEach(store.ledger.categories) { category in
                 if selecting {
                     Button {
                         if selected.contains(category.id) { selected.remove(category.id) } else { selected.insert(category.id) }
-                    } label: { categoryCard(category) }
+                    } label: { categoryCard(category, plan: plan, spent: spending.categories[category.id] ?? 0) }
                         .buttonStyle(.plain)
                         .accessibilityIdentifier("budget-select-" + category.id.uuidString)
                         .accessibilityAddTraits(selected.contains(category.id) ? .isSelected : [])
@@ -72,18 +90,28 @@ struct BudgetView: View {
                         }
                 } else {
                     NavigationLink {
-                        CategoryReviewView(categoryID: category.id, interval: store.ledger.month(), envelopeOnly: true)
-                    } label: { categoryCard(category) }
+                        CategoryReviewView(scope: .envelope(category.id), interval: interval)
+                    } label: { categoryCard(category, plan: plan, spent: spending.categories[category.id] ?? 0) }
                         .buttonStyle(.plain)
                         .accessibilityLabel("Review \(category.name) expenses and bills")
                 }
             }
-            Text("Budgets reset by calendar month. Unspent allocations don’t roll over. Adding an expense always uses your chosen category.").font(.footnote).foregroundStyle(Ink.muted)
-        }.navigationTitle("Budgets")
+            Text("Allocations apply to the selected month. Unspent amounts don’t roll over.").font(.footnote).foregroundStyle(Ink.muted)
+        }.paperTitle("Budgets")
+            .pullToRefresh(.planning)
+            .paperPeriodSwipe { offset in
+                if let date = MonthlyBudgetPlan.calendar.date(byAdding: .month, value: offset, to: month) {
+                    selectMonth(date, currentMonth: currentMonth)
+                }
+            }
             .toolbar(selecting ? .hidden : .visible, for: .tabBar)
-            .toolbar { ToolbarItem(placement: .topBarTrailing) {
-                Button(selecting ? "Done" : "Edit") { selecting.toggle(); selected.removeAll() }
-            } }
+            .toolbar {
+                if #available(iOS 26, *) {
+                    ToolbarItem(placement: .topBarTrailing) { editButton }.sharedBackgroundVisibility(.hidden)
+                } else {
+                    ToolbarItem(placement: .topBarTrailing) { editButton }
+                }
+            }
             .safeAreaInset(edge: .bottom) {
                 if selecting {
                     VStack(alignment: .leading, spacing: 10) {
@@ -112,14 +140,88 @@ struct BudgetView: View {
                     }.padding(.horizontal, 18).padding(.vertical, 8)
                 }
             }
-            .sheet(item: $editing) { category in NavigationStack { CategoryForm(category: category) } }
-            .sheet(isPresented: $adding) { NavigationStack { CategoryForm(category: nil) } }
-            .sheet(isPresented: $editingAllocations) { NavigationStack { MonthlyAllocationsForm() } }
-            .sheet(isPresented: $addingFixed) { NavigationStack { FixedExpenseForm() } }
-            .sheet(item: $editingFixed) { fixed in NavigationStack { FixedExpenseForm(existing: fixed) } }
+            .sheet(item: $editing) { category in NavigationStack { CategoryForm(category: category, month: month) } }
+            .sheet(isPresented: $adding) { NavigationStack { CategoryForm(category: nil, month: month) } }
+            .sheet(isPresented: $editingAllocations) { NavigationStack { MonthlyAllocationsForm(month: month) } }
+            .sheet(isPresented: $addingFixed) { NavigationStack { FixedExpenseForm(month: month) } }
+            .sheet(item: $editingFixed) { fixed in NavigationStack { FixedExpenseForm(existing: fixed, month: month) } }
     }
-    private func categoryCard(_ category: BudgetCategory) -> some View {
-        PaperCard {
+
+    private func fixedExpenseRow(_ fixed: FixedExpense, month: Date, canPay: Bool) -> some View {
+        let paid = store.ledger.fixedOutstanding(fixed, at: month) == 0
+        let account = store.ledger.activeAccounts.first { $0.id == fixed.paymentAccountID }
+        return HStack(spacing: 8) {
+            if managingFixed {
+                Button {
+                    if !selectedFixed.insert(fixed.id).inserted { selectedFixed.remove(fixed.id) }
+                } label: {
+                    Image(systemName: selectedFixed.contains(fixed.id) ? "checkmark.circle.fill" : "circle")
+                        .font(.title3).frame(width: 44, height: 44)
+                }.buttonStyle(.plain).disabled(!canPay || paid)
+                    .accessibilityLabel("Select \(fixed.name)")
+                    .accessibilityAddTraits(selectedFixed.contains(fixed.id) ? .isSelected : [])
+            }
+            Button { editingFixed = fixed } label: {
+                HStack(spacing: 8) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack { Text(fixed.name); AssistantBadge(origin: fixed.assistantOrigin, edited: fixed.assistantLastEdit) }
+                        if let account { Text("Pay using \(account.name)").font(.caption).foregroundStyle(Ink.muted) }
+                        let recorded = store.ledger.fixedPaid(fixed, at: month)
+                        if recorded > 0 && !paid {
+                            Text("\(Money.format(recorded)) paid").font(.caption).foregroundStyle(Ink.muted)
+                        }
+                        let pending = store.ledger.fixedPending(fixed, at: month)
+                        if pending > 0 { Text("\(Money.format(pending)) pending").font(.caption).foregroundStyle(Ink.muted) }
+                    }
+                    Spacer()
+                    Text(Money.format(fixed.amount)).monospacedDigit()
+                    if paid { Label("Paid", systemImage: "checkmark").font(.caption).foregroundStyle(Ink.green) }
+                    Image(systemName: "chevron.right").font(.caption).foregroundStyle(Ink.muted)
+                }.frame(minHeight: 44).contentShape(Rectangle())
+            }.buttonStyle(.plain)
+        }.padding(.vertical, 4)
+    }
+
+    private func selectMonth(_ date: Date, currentMonth: Date) {
+        selectedMonth = date == currentMonth ? nil : date
+        selected.removeAll()
+        managingFixed = false
+        selectedFixed.removeAll()
+        deleting = false
+    }
+
+    private var editButton: some View {
+        Button(selecting ? "Done" : "Edit") {
+            selecting.toggle()
+            selected.removeAll()
+        }.font(.body).foregroundStyle(Ink.heading).buttonStyle(.plain)
+    }
+
+    private func allocationDetails(_ plan: MonthlyBudgetPlan, assigned: Int64, spending: SpendingSummary, interval: DateInterval, fundingLimit: Int64?) -> some View {
+        let unallocated = plan.total - assigned
+        let remaining = plan.total - spending.envelopeTotal
+        return PaperCard {
+            AmountRow(label: "Spent", amount: spending.envelopeTotal)
+            AmountRow(label: remaining < 0 ? "Over budget by" : "Remaining", amount: abs(remaining), warning: remaining < 0)
+                .accessibilityIdentifier("monthly-budget-remaining")
+            if spending.unassigned > 0 {
+                NavigationLink {
+                    CategoryReviewView(scope: .unassigned, interval: interval)
+                } label: { AmountRow(label: "Needs an envelope", amount: spending.unassigned) }
+            }
+            AmountRow(label: unallocated < 0 ? "Overallocated by" : "Available to allocate",
+                      amount: abs(unallocated), warning: unallocated < 0)
+                .accessibilityIdentifier("monthly-unallocated")
+            if let fundingLimit, plan.total > fundingLimit || assigned > fundingLimit {
+                Text("Your saved plan exceeds the funds currently available. Edit allocations to bring it within the available balance.").font(.footnote).foregroundStyle(Ink.warning)
+            }
+        }
+    }
+
+    private func categoryCard(_ category: BudgetCategory, plan: MonthlyBudgetPlan, spent: Int64) -> some View {
+        let limit = plan.allocation(for: category.id)
+        let remaining = limit - spent
+        return PaperCard {
             HStack {
                 CategoryIcon(symbol: category.symbol)
                 Text(category.name).font(.headline)
@@ -128,42 +230,157 @@ struct BudgetView: View {
                 Image(systemName: selecting ? (selected.contains(category.id) ? "checkmark.circle.fill" : "circle") : "receipt")
                     .font(.title3).frame(minWidth: 44, minHeight: 44)
             }
-            AmountRow(label: "Remaining", amount: store.ledger.remaining(category))
-            BudgetMeter(spent: store.ledger.envelopeSpent(category: category.id, in: store.ledger.month()), limit: category.limit)
-            Text("\(Money.format(store.ledger.envelopeSpent(category: category.id, in: store.ledger.month()))) spent / \(Money.format(category.limit)) allocated")
+            AmountRow(label: remaining < 0 ? "Over budget by" : "Remaining", amount: abs(remaining), warning: remaining < 0)
+            BudgetMeter(spent: spent, limit: limit)
+            Text("\(Money.format(spent)) spent / \(Money.format(limit)) allocated")
                 .font(.caption).foregroundStyle(Ink.muted)
         }
     }
 
 }
+
+private struct BudgetOverviewScreen<Header: View, Content: View>: View {
+    @ViewBuilder var header: Header
+    @ViewBuilder var content: Content
+
+    var body: some View {
+        ScrollView {
+            VStack(spacing: 16) {
+                header.padding(.leading, 16).padding(.trailing, 4)
+                VStack(alignment: .leading, spacing: 20) { content }.padding(.horizontal, 12)
+            }.padding(.top, 16).padding(.bottom, 28)
+                .frame(maxWidth: 700).frame(maxWidth: .infinity)
+        }.scrollIndicators(.hidden).scrollDismissesKeyboard(.interactively)
+            .background { PaperBackground() }
+            .paperNavigationRule()
+            .foregroundStyle(Ink.heading).tint(Ink.heading)
+            .onAppear { TenderTrace.point(.screen) }
+    }
+}
+
+private struct BudgetAllocationSummary: View {
+    let total: Int64
+    let assigned: Int64
+    let canEdit: Bool
+    let showPencil: Bool
+    let edit: () -> Void
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Button(action: edit) {
+                amountRow("Total monthly allocation", amount: total, primary: true)
+                    .frame(minHeight: 48).contentShape(Rectangle())
+            }.buttonStyle(.plain).disabled(!canEdit)
+                .accessibilityLabel("Total monthly allocation, \(Money.format(total))")
+                .accessibilityHint("Change the budget and envelope allocations for the selected month.")
+                .accessibilityIdentifier("edit-monthly-allocations")
+            PaperDivider()
+            amountRow("Allocated", amount: assigned, primary: false)
+                .frame(minHeight: 42)
+                .accessibilityElement(children: .combine)
+                .accessibilityIdentifier("monthly-envelope-total")
+        }.padding(.horizontal, 15).padding(.vertical, 10)
+            .background(Ink.card, in: RoundedRectangle(cornerRadius: 13))
+            .overlay { RoundedRectangle(cornerRadius: 13).strokeBorder(Ink.rule, lineWidth: 1).allowsHitTesting(false) }
+            .foregroundStyle(Ink.heading)
+    }
+
+    private func amountRow(_ label: String, amount: Int64, primary: Bool) -> some View {
+        let title = HStack(spacing: 6) {
+            Text(label).font(primary ? .body.weight(.semibold) : .body)
+            if primary && showPencil { Image(systemName: "pencil").font(.caption).accessibilityHidden(true) }
+        }
+        let value = MoneyText(amount: amount).font(primary ? .title2.bold() : .body).fixedSize()
+        return ViewThatFits(in: .horizontal) {
+            HStack(spacing: 12) { title.fixedSize(); Spacer(minLength: 0); value }
+            VStack(alignment: .leading, spacing: 4) { title; value }
+                .frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 8)
+        }
+    }
+}
+
+private struct BudgetMonthHeader: View {
+    let month: Date
+    let currentMonth: Date
+    let select: (Date) -> Void
+
+    private var lastMonth: Date { shifted(currentMonth, by: -1) }
+    private var nextMonth: Date { shifted(currentMonth, by: 1) }
+    private var relativeTitle: String {
+        CalendarPeriod.month.label(for: month, relativeTo: currentMonth, calendar: MonthlyBudgetPlan.calendar)
+    }
+
+    var body: some View {
+        PaperPeriodHeader {
+            PaperMonthTitle(month: month, calendar: MonthlyBudgetPlan.calendar)
+                .accessibilityIdentifier("budget-month-title")
+        } controls: {
+            controls
+        }
+    }
+
+    private var controls: some View {
+        HStack(spacing: 0) {
+            PaperPeriodArrow(symbol: "chevron.backward", label: "Previous budget month") { select(shifted(month, by: -1)) }
+                .accessibilityIdentifier("budget-previous-month")
+            Menu {
+                Button("Last month") { select(lastMonth) }
+                Button("This month") { select(currentMonth) }
+                Button("Next month") { select(nextMonth) }
+            } label: {
+                PaperPeriodPill(title: relativeTitle)
+            }.menuIndicator(.hidden)
+                .accessibilityHint("Jump to the previous, current or next calendar month.")
+                .accessibilityIdentifier("budget-month-menu")
+            PaperPeriodArrow(symbol: "chevron.forward", label: "Next budget month") { select(shifted(month, by: 1)) }
+                .accessibilityIdentifier("budget-next-month")
+        }.buttonStyle(.plain)
+    }
+
+    private func shifted(_ date: Date, by offset: Int) -> Date {
+        MonthlyBudgetPlan.calendar.date(byAdding: .month, value: offset, to: date) ?? date
+    }
+}
+
 struct MonthlyAllocationsForm: View {
     @Environment(LedgerStore.self) private var store
     @Environment(\.dismiss) private var dismiss
+    let month: Date
     @State private var drafts: [UUID: String] = [:]
     @State private var totalDraft: String?
     @State private var saveError: String?
-    private func input(for category: BudgetCategory) -> String {
-        drafts[category.id] ?? (category.limit == 0 ? "" : Money.input(category.limit))
+    private var plan: MonthlyBudgetPlan { store.ledger.budgetPlan(at: month) }
+    private var fundingLimit: Int64? { store.ledger.budgetPlanFundingLimit(for: month) }
+
+    private func input(for category: BudgetCategory, plan: MonthlyBudgetPlan) -> String {
+        let amount = plan.allocation(for: category.id)
+        return drafts[category.id] ?? (amount == 0 ? "" : Money.input(amount))
     }
     private var allocations: [UUID: Int64]? {
+        let plan = plan
         var result: [UUID: Int64] = [:]
         for category in store.ledger.categories {
-            let text = input(for: category)
+            let text = input(for: category, plan: plan)
             guard let amount = text.isEmpty ? 0 : Money.cents(text) else { return nil }
             result[category.id] = amount
         }
         return result
     }
-    private var totalInput: String { totalDraft ?? (store.ledger.monthlyBudget == 0 ? "" : Money.input(store.ledger.monthlyBudget)) }
+    private var totalInput: String { totalDraft ?? (plan.total == 0 ? "" : Money.input(plan.total)) }
     private var total: Int64? {
         // Preserve large legacy totals when only envelope amounts are being edited.
-        if totalDraft == nil { return store.ledger.monthlyBudget }
+        if totalDraft == nil { return plan.total }
         return totalInput.isEmpty ? 0 : Money.cents(totalInput)
     }
-    private var withinFunding: Bool { if let total, let allocations { return total <= store.ledger.budgetCapacity() && allocations.values.reduce(0, +) <= total }; return false }
+    private var canSave: Bool {
+        guard let total, let allocations else { return false }
+        return total <= (fundingLimit ?? total) && allocations.values.reduce(0, +) <= total
+    }
     var body: some View {
         Form {
-            Section { BudgetFundingSummary(); Button("Use available amount") { totalDraft = Money.input(store.ledger.budgetCapacity()) } }
+            if let fundingLimit {
+                Section { BudgetFundingSummary(); Button("Use available amount") { totalDraft = Money.input(fundingLimit) } }
+            }
             Section {
                 TenderField("Total monthly allocation (USD)", text: Binding(get: { totalInput }, set: { totalDraft = $0 }), numeric: true).accessibilityIdentifier("monthly-budget-input")
                 if let total, let allocations {
@@ -178,11 +395,12 @@ struct MonthlyAllocationsForm: View {
                         Text("Your envelopes exceed the monthly total. Reduce an envelope amount or increase your monthly allocation.")
                             .font(.footnote).foregroundStyle(Ink.warning)
                     }
-                    if total > store.ledger.budgetCapacity() { Text("The maximum allocation is \(Money.format(store.ledger.budgetCapacity())) after fixed expenses.").foregroundStyle(Ink.warning).font(.footnote).accessibilityIdentifier("allocation-cap-warning") }
+                    if let fundingLimit, total > fundingLimit { Text("The maximum allocation is \(Money.format(fundingLimit)) after fixed expenses.").foregroundStyle(Ink.warning).font(.footnote).accessibilityIdentifier("allocation-cap-warning") }
                 } else {
                     Text("Enter valid amounts for your monthly total and envelopes.").foregroundStyle(Ink.warning)
                 }
-            } footer: { Text("Set one monthly budget, then divide it among any number of envelopes. Adding an envelope doesn’t change your total.") }
+            } header: { Text(month, format: Date.FormatStyle(calendar: MonthlyBudgetPlan.calendar).month(.wide).year()) }
+            footer: { Text("Set the amount available for envelopes after fixed expenses for this month.") }
             Section {
                 ForEach(store.ledger.categories) { category in
                     ViewThatFits(in: .horizontal) {
@@ -205,9 +423,9 @@ struct MonthlyAllocationsForm: View {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Save") {
                         guard let allocations, let total else { return }
-                        if store.update({ try $0.setMonthlyAllocations(allocations, total: total) }) { dismiss() }
+                        if store.update({ try $0.setMonthlyAllocations(allocations, total: total, for: month) }) { dismiss() }
                         else { saveError = store.error; store.error = nil }
-                    }.disabled(!withinFunding).accessibilityIdentifier("save-monthly-allocations")
+                    }.disabled(!canSave).accessibilityIdentifier("save-monthly-allocations")
                 }
             }
             .alert("Allocations couldn’t be saved", isPresented: Binding(get: { saveError != nil }, set: { if !$0 { saveError = nil } })) {
@@ -215,7 +433,7 @@ struct MonthlyAllocationsForm: View {
             } message: { Text(saveError ?? "") }
     }
     private func amountField(_ category: BudgetCategory) -> some View {
-        TenderField("0.00", text: Binding(get: { input(for: category) }, set: { drafts[category.id] = $0 }), numeric: true).multilineTextAlignment(.trailing).frame(minHeight: 44)
+        TenderField("0.00", text: Binding(get: { input(for: category, plan: plan) }, set: { drafts[category.id] = $0 }), numeric: true).multilineTextAlignment(.trailing).frame(minHeight: 44)
             .accessibilityLabel(category.name + " monthly allocation in US dollars")
             .accessibilityIdentifier("monthly-allocation-" + category.id.uuidString)
     }
@@ -224,33 +442,45 @@ struct CategoryForm: View {
     @Environment(LedgerStore.self) private var store
     @Environment(\.dismiss) private var dismiss
     let category: BudgetCategory?
+    let month: Date
     @State private var name = ""
     @State private var amount = ""
     @State private var symbol = "tag"
     private let symbols = ["tag", "carrot", "cup.and.saucer", "bag", "tram", "house", "heart", "airplane", "graduationcap", "gift"]
+    private var plan: MonthlyBudgetPlan { store.ledger.budgetPlan(at: month) }
+    private var fundingLimit: Int64? { store.ledger.budgetPlanFundingLimit(for: month) }
+    private var canSave: Bool {
+        let total = plan.total
+        return !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && Money.cents(amount) != nil && proposedTotal <= min(total, fundingLimit ?? total)
+    }
     private var proposedTotal: Int64 {
-        store.ledger.allocatedToEnvelopes - (store.ledger.categories.first { $0.id == category?.id }?.limit ?? 0) + (Money.cents(amount) ?? 0)
+        store.ledger.allocatedToEnvelopes(in: plan) - (category.map { plan.allocation(for: $0.id) } ?? 0) + (Money.cents(amount) ?? 0)
     }
     var body: some View {
         Form {
-            Section { BudgetFundingSummary() }
+            if fundingLimit != nil { Section { BudgetFundingSummary() } }
             Section("Envelope") { TenderField("Category name", text: $name); TenderField("Monthly allocation (USD)", text: $amount, numeric: true); Picker("Icon", selection: $symbol) { ForEach(symbols, id: \.self) { Label($0, systemImage: $0).tag($0) } } }
             Section {
-                AmountRow(label: "Monthly budget", amount: store.ledger.monthlyBudget)
-                AmountRow(label: proposedTotal > store.ledger.monthlyBudget ? "Overallocated by" : "Available to allocate",
-                          amount: abs(store.ledger.monthlyBudget - proposedTotal), warning: proposedTotal > store.ledger.monthlyBudget)
-            } footer: { Text("This envelope uses your existing monthly budget. Change the overall total from Budgets → Edit.") }
+                AmountRow(label: "Monthly budget", amount: plan.total)
+                AmountRow(label: proposedTotal > plan.total ? "Overallocated by" : "Available to allocate",
+                          amount: abs(plan.total - proposedTotal), warning: proposedTotal > plan.total)
+            } header: { Text(month, format: Date.FormatStyle(calendar: MonthlyBudgetPlan.calendar).month(.wide).year()) }
+            footer: { Text("The amount applies to this month. Category names and icons are shared across months.") }
             Section { Text("An allocation is a spending limit, not a transfer or an expense.").foregroundStyle(.secondary) }
         }.paperForm().navigationTitle(category == nil ? "New Category" : "Edit Category").navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }; ToolbarItem(placement: .confirmationAction) { Button("Save") { save() }.disabled(name.trimmingCharacters(in: .whitespaces).isEmpty || Money.cents(amount) == nil || proposedTotal > min(store.ledger.monthlyBudget, store.ledger.budgetCapacity())) } }
-            .onAppear { if let category { name = category.name; amount = Money.input(category.limit); symbol = category.symbol } }
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) { Button("Save") { save() }.disabled(!canSave) }
+            }
+            .onAppear { if let category { name = category.name; amount = Money.input(plan.allocation(for: category.id)); symbol = category.symbol } }
     }
     private func save() {
         guard let cents = Money.cents(amount) else { return }
         if store.update({ ledger in
+            if let category, !ledger.categories.contains(where: { $0.id == category.id }) { throw LedgerError.staleEdit }
             var updated = category ?? BudgetCategory(name: name, symbol: symbol, limit: cents)
             updated.name = name; updated.symbol = symbol; updated.limit = cents
-            try ledger.setCategoryAllocation(updated)
+            try ledger.setCategoryAllocation(updated, for: month)
         }) { dismiss() }
     }
 }
@@ -272,6 +502,7 @@ struct ShoppingView: View {
     @State private var savedCartID: UUID?
     @Environment(\.dynamicTypeSize) private var textSize
     @State private var itemName = ""
+    @State private var dictatingName = false
     private enum InputField: Hashable { case name, price }
     @FocusState private var focusedInput: InputField?
     private var category: BudgetCategory? { store.ledger.categories.first { $0.id == categoryID } }
@@ -286,25 +517,32 @@ struct ShoppingView: View {
     private var decision: ShoppingDecision? { guard let c = category, let value = total, value > 0, value <= 99_999_999_999 else { return nil }; return store.ledger.shopping(amount: value, category: c) }
     var body: some View {
         PaperScreen {
-            SectionHeading(title: "A moment before checkout.", subtitle: "Check the numbers. Then make the call.")
             PaperCard {
-                TextField("Item or purchase name", text: $itemName, axis: .vertical)
-                    .lineLimit(3, reservesSpace: true)
-                    .frame(maxWidth: .infinity, minHeight: 72, alignment: .topLeading)
-                    .contentShape(Rectangle())
-                    .simultaneousGesture(TapGesture().onEnded { focusedInput = .name })
-                    .focused($focusedInput, equals: .name)
-                    .submitLabel(.done)
-                    .onSubmit { focusedInput = nil }
-                    .accessibilityLabel("Item or purchase name")
-                    .accessibilityIdentifier("shopping-item-name")
+                HStack(alignment: .top) {
+                    TextField("Item or purchase name", text: $itemName, axis: .vertical)
+                        .lineLimit(1...3)
+                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                        .contentShape(Rectangle())
+                        .simultaneousGesture(TapGesture().onEnded { focusedInput = .name })
+                        .focused($focusedInput, equals: .name)
+                        .submitLabel(.done)
+                        .onSubmit { focusedInput = nil }
+                        .accessibilityLabel("Item or purchase name")
+                        .accessibilityIdentifier("shopping-item-name")
+                    Button { focusedInput = nil; dictatingName = true } label: {
+                        Image(systemName: "mic").frame(width: 44, height: 44)
+                    }.buttonStyle(.plain).accessibilityLabel("Dictate item name")
+                }
                 if textSize.isAccessibilitySize {
                     priceInput
                     quantityControl
                 } else {
                     HStack(spacing: 8) { priceInput; quantityControl }
                 }
-                if let total, total > 0 { AmountRow(label: "Total · \(quantity) × \(unit)", amount: total).accessibilityIdentifier("shopping-total") }
+                if let total, total > 0 {
+                    PaperDivider()
+                    AmountRow(label: "Total · \(quantity) × \(unit)", amount: total).accessibilityIdentifier("shopping-total")
+                }
                 if scanning { ProgressView("Reading label…") }
                 if let message { Text(message).font(.caption).foregroundStyle(Ink.warning) }
                 Picker("Category", selection: $categoryID) { Text("Choose an envelope").tag(UUID?.none); ForEach(store.ledger.categories) { Text($0.name).tag(Optional($0.id)) } }.pickerStyle(.menu)
@@ -317,15 +555,15 @@ struct ShoppingView: View {
                     AmountRow(label: "Cash after purchase & bills", amount: decision.cashAfter)
                     Text(decision.fits ? "This amount fits both checks using your recorded balances." : "The purchase exceeds your category allocation, cash after bills, or both.").font(.subheadline).foregroundStyle(Ink.muted)
                 }
-            } else { Text("Category is optional for your cart. Choose one and enter a price to check your budget.").font(.subheadline).foregroundStyle(Ink.muted) }
+            }
             Button(savedCartID == nil ? "Add to Cart" : (cartPurchased ? "Purchase Recorded" : "Added to Cart"), systemImage: savedCartID == nil ? "cart.badge.plus" : "checkmark") { addToCart() }
                 .buttonStyle(PrimaryButton()).disabled(!canAdd).accessibilityIdentifier("shopping-add-cart")
             if savedCartID != nil { Text(cartPurchased ? "Saved in today’s purchases." : "Saved in today’s grocery list. No money spent.").font(.caption).foregroundStyle(Ink.muted).accessibilityIdentifier("shopping-cart-confirmation") }
             Button("Record Purchase") { record = true }.buttonStyle(PrimaryButton()).disabled(decision?.hasAccount != true || scanning || cartPurchased).accessibilityIdentifier("shopping-record-purchase")
-            Text("Estimates use recorded balances and upcoming bills. Bank data may be delayed. Adding to Cart doesn’t spend or reserve money.").font(.footnote).foregroundStyle(Ink.muted)
             if store.ledger.isDemo { Label("You’re checking sample data", systemImage: "sparkle").font(.footnote) }
         }.animation(reduceMotion ? nil : .easeInOut(duration: 0.25), value: decision != nil)
-            .navigationTitle("Shopping Mode").navigationBarTitleDisplayMode(.inline)
+            .paperTitle("Shopping Mode")
+            .pullToRefresh(.planning)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } }
                 ToolbarItemGroup(placement: .keyboard) {
@@ -356,6 +594,9 @@ struct ShoppingView: View {
                 catch { message = "Could not load this photo. Try another image." }
             } }
             .sheet(isPresented: $camera) { CameraPicker { data in Task { await scan(data) } } }
+            .sheet(isPresented: $dictatingName) {
+                NavigationStack { ItemDictationView(vocabulary: store.ledger.itemDictationVocabulary(current: itemName)) { itemName = $0 } }
+            }
             .sheet(isPresented: $record) { NavigationStack { ExpenseForm(initialAmount: total.map(Money.input) ?? "", initialCategory: categoryID, initialMerchant: itemName, groceryID: savedCartID) } }
     }
     private var priceInput: some View {

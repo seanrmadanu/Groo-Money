@@ -66,7 +66,7 @@ export class AssistantLedgerVault {
         }
         const connection = state.connections?.[data.connectionID];
         if (!state.connected || data.epoch !== state.epoch || !connection || connection.revoked || connection.provider !== data.source || connection.expires <= Date.now()) return json({ error: 'This connection was disconnected or expired. Reconnect in Tender.' }, 403);
-        if (route === '/context') return json(assistantContext(state));
+        if (route === '/context') return json(assistantContext(state, new Date(), data.query?.month));
         if (route === '/find') return json(findPurchases(state, data.query));
         if (route === '/app') return json(readAppSection(state, data.query));
         if (route === '/change') { const response = applyAssistantChange(state, data.command, data.source); await storage.save(state); return json(response); }

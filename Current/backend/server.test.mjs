@@ -5,6 +5,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { createServer, normalizeAccounts, cents, encrypt, decrypt } from './server.mjs';
+import { createBridge } from './bridge.mjs';
 
 test('available balances preserve unknown values and exclude credit and foreign cash', () => {
   const accounts = normalizeAccounts({ accounts: [
@@ -179,6 +180,91 @@ test('multiple banks and their accounts survive restart and remain separate', as
   assert.equal(new Set(accounts.body.accounts.map(x => x.id)).size, 3);
   assert.deepEqual(accounts.body.accounts.map(x => x.institutionName), ['Bank One', 'Bank One', 'Bank Two']);
   assert.ok(!JSON.stringify(accounts).includes('private-'));
+});
+
+async function institutionColorHarness(provider) {
+  const config = { env: 'sandbox', clientID: 'test', secret: 'test', apiToken: 'a'.repeat(40) };
+  let state;
+  const storage = { load: async () => structuredClone(state), save: async next => { state = structuredClone(next); } };
+  const calls = [];
+  const request = async (url, options) => {
+    const endpoint = new URL(url).pathname;
+    calls.push(endpoint);
+    const result = await provider(endpoint, JSON.parse(options.body));
+    return Response.json(result, { status: result.error_code ? 502 : 200 });
+  };
+  let handler = await createBridge(config, storage, request);
+  return {
+    calls,
+    restart: async () => { handler = await createBridge(config, storage, request); },
+    api: async (route, method = 'GET', value) => {
+      const response = await handler(new Request(`https://tender.example${route}`, {
+        method, headers: { Authorization: `Bearer ${config.apiToken}` }, body: JSON.stringify(value),
+      }));
+      return { status: response.status, body: await response.json() };
+    },
+  };
+}
+
+test('existing links pick up Plaid institution colors once per bank and preserve them across restart', async () => {
+  const { api, calls, restart } = await institutionColorHarness(async (endpoint, body) => {
+    if (endpoint === '/item/public_token/exchange') {
+      const id = body.public_token.split('-').at(-1);
+      return { item_id: id, access_token: `private-${id}` };
+    }
+    if (endpoint === '/institutions/get_by_id') {
+      assert.deepEqual(body.country_codes, ['US']);
+      assert.equal(body.options.include_optional_metadata, true);
+      assert.ok(!('access_token' in body));
+      return { institution: { primary_color: body.institution_id === 'ins_101' ? '#aBc123' : '#123456' } };
+    }
+    if (endpoint === '/transactions/sync') return { added: [], modified: [], removed: [], has_more: false, next_cursor: 'cursor' };
+    if (endpoint === '/item/remove') return {};
+    const id = body.access_token.split('-').at(-1);
+    return { item: { institution_id: id === 'three' ? 'ins_102' : 'ins_101' },
+      accounts: [{ account_id: id, name: 'Checking', type: 'depository', balances: { available: 10, current: 10, iso_currency_code: 'USD' } }] };
+  });
+  for (const id of ['one', 'two', 'three']) await api('/v1/exchange', 'POST', { publicToken: `public-sandbox-${id}` });
+  await restart();
+  const sync = await api('/v1/sync', 'POST');
+  assert.deepEqual(sync.body.accounts.map(a => a.institutionPrimaryColor), ['#ABC123', '#ABC123', '#123456']);
+  assert.deepEqual(sync.body.connectionIssues, []);
+  assert.ok(!JSON.stringify(sync).includes('ins_101'));
+  assert.equal(calls.filter(c => c === '/institutions/get_by_id').length, 2);
+  await restart();
+  const accounts = await api('/v1/accounts');
+  assert.deepEqual(accounts.body.accounts.map(a => a.institutionPrimaryColor), ['#ABC123', '#ABC123', '#123456']);
+  assert.equal(calls.filter(c => c === '/institutions/get_by_id').length, 2);
+
+  assert.equal((await api('/v1/connections', 'DELETE')).status, 200);
+  await restart();
+  await api('/v1/exchange', 'POST', { publicToken: 'public-sandbox-one' });
+  assert.equal((await api('/v1/accounts')).body.accounts[0].institutionPrimaryColor, '#ABC123');
+  assert.equal(calls.filter(c => c === '/institutions/get_by_id').length, 3);
+});
+
+test('invalid or unavailable institution colors do not interfere with balances', async () => {
+  const { api, calls } = await institutionColorHarness(async (endpoint, body) => {
+    if (endpoint === '/item/public_token/exchange') {
+      const id = body.public_token.split('-').at(-1);
+      return { item_id: id, access_token: id };
+    }
+    if (endpoint === '/institutions/get_by_id') {
+      if (body.institution_id === 'ins_101') return { institution: { primary_color: '#12345600' } };
+      return { error_code: 'INTERNAL_SERVER_ERROR' };
+    }
+    return { item: { institution_id: body.access_token === 'one' ? 'ins_101' : 'ins_102' },
+      accounts: [{ account_id: body.access_token, name: 'Checking', type: 'depository', balances: { available: 10, current: 10, iso_currency_code: 'USD' } }] };
+  });
+  for (const id of ['one', 'two']) await api('/v1/exchange', 'POST', { publicToken: `public-sandbox-${id}` });
+  for (const [route, method] of [['/v1/accounts', 'GET'], ['/v1/balances/refresh', 'POST']]) {
+    const response = await api(route, method);
+    assert.equal(response.status, 200);
+    assert.deepEqual(response.body.accounts.map(a => a.availableCents), [1000, 1000]);
+    assert.ok(response.body.accounts.every(a => a.institutionPrimaryColor == null));
+    assert.deepEqual(response.body.errors, []);
+  }
+  assert.equal(calls.filter(c => c === '/institutions/get_by_id').length, 2);
 });
 
 

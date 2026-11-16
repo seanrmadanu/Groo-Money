@@ -35,13 +35,16 @@ final class BudgetFundingTests: XCTestCase {
         XCTAssertEqual(ledger.available, 30_000); XCTAssertEqual(ledger.fixedReserve(), 0); XCTAssertEqual(ledger.budgetCapacity(), 30_000)
         XCTAssertEqual(ledger.spent(in: ledger.month()), 20_000); XCTAssertEqual(ledger.envelopeSpent(in: ledger.month()), 0)
         let next = Calendar.current.date(byAdding: .month, value: 1, to: Date())!
-        XCTAssertEqual(ledger.fixedReserve(at: next), 20_000)
+        XCTAssertEqual(ledger.fixedReserve(at: next), 0)
     }
     func testActivityIncludesUnassignedPostedBankPurchasesAndExcludesPendingCreditsAndTransfers() throws {
         var ledger = funded()
-        try ledger.receiveBankActivity([BankActivityItem(id: "bank", transactions: [transaction(), transaction("pending", pending: true), transaction("transfer", transfer: true), transaction("credit", amount: -2000), transaction("foreign", currency: "CAD")])])
+        var unknown = transaction("unknown", amount: 700); unknown.category = "UNKNOWN"
+        try ledger.receiveBankActivity([BankActivityItem(id: "bank", transactions: [transaction(), unknown, transaction("pending", pending: true), transaction("transfer", transfer: true), transaction("credit", amount: -2000), transaction("foreign", currency: "CAD")])])
         let report = SpendingSummary(entries: ledger.spendingEntries(in: ledger.month()))
-        XCTAssertEqual(report.total, 1000); XCTAssertEqual(report.unassigned, 1000); XCTAssertEqual(report.entries.count, 1)
+        XCTAssertEqual(report.total, 1700); XCTAssertEqual(report.unassigned, 700); XCTAssertEqual(report.entries.count, 2)
+        XCTAssertEqual(report.categories[ledger.categories[1].id], 1000)
+        XCTAssertEqual(ledger.envelopeSpent(category: ledger.categories[1].id, in: ledger.month()), 1000)
         XCTAssertEqual(ledger.expenses.count, 0)
     }
     func testApplyingSuggestionsIsIdempotentAndDoesNotDeductBankBalance() throws {
@@ -66,6 +69,7 @@ final class BudgetFundingTests: XCTestCase {
         XCTAssertEqual(try ledger.categorizeSuggestedPurchases(in: ledger.month()), 1)
         XCTAssertEqual(ledger.expenses.count, 1); XCTAssertEqual(ledger.expenses[0].id, receipt.id)
         XCTAssertEqual(ledger.expenses[0].bankTransactionID, purchase.id)
+        XCTAssertEqual(ledger.expenses[0].categoryID, receipt.categoryID)
         XCTAssertEqual(ledger.spent(in: ledger.month()), 1000)
     }
     func testUncertainReceiptMatchRequiresReviewAndDoesNotCreateAnotherExpense() throws {
@@ -80,10 +84,38 @@ final class BudgetFundingTests: XCTestCase {
         let data = try JSONEncoder.tender.encode(LedgerArchive(ledger: ledger, attachments: [:]).validated())
         var restored = try JSONDecoder.tender.decode(LedgerArchive.self, from: data).validated().ledger
         XCTAssertEqual(restored.budgetCapacity(), 30_000)
-        restored.fixedExpenses?[0].archivedAt = Date(); XCTAssertEqual(restored.budgetCapacity(), 50_000)
-        restored.fixedExpenses?[0].archivedAt = nil; XCTAssertEqual(restored.budgetCapacity(), 30_000)
+        var archived = rent; archived.archivedAt = Date()
+        try restored.saveFixedExpense(archived); XCTAssertEqual(restored.budgetCapacity(), 50_000)
+        try restored.saveFixedExpense(rent); XCTAssertEqual(restored.budgetCapacity(), 30_000)
         var invalid = rent; invalid.amount = -1
-        XCTAssertThrowsError(try restored.saveFixedExpense(invalid)); XCTAssertEqual(restored.fixedExpenses?[0].amount, 20_000)
+        XCTAssertThrowsError(try restored.saveFixedExpense(invalid)); XCTAssertEqual(restored.fixedExpenses(at: Date()).first?.amount, 20_000)
+    }
+    func testFixedExpenseIsSavedOnlyForItsSelectedMonth() throws {
+        var ledger = funded()
+        let now = Date()
+        let next = Calendar.current.date(byAdding: .month, value: 1, to: now)!
+        let following = Calendar.current.date(byAdding: .month, value: 2, to: now)!
+        try ledger.saveFixedExpense(FixedExpense(name: "Wi-Fi", amount: 5_000), for: next)
+        XCTAssertEqual(ledger.fixedReserve(at: now), 0)
+        XCTAssertEqual(ledger.fixedReserve(at: next), 5_000)
+        XCTAssertEqual(ledger.fixedReserve(at: following), 0)
+    }
+    func testLegacyFixedExpenseCanBeEditedOrArchivedForOneMonthWithItsPaymentsIntact() throws {
+        var ledger = funded()
+        let now = Date()
+        let next = Calendar.current.date(byAdding: .month, value: 1, to: now)!
+        var rent = FixedExpense(name: "Rent", amount: 20_000)
+        ledger.fixedExpenses = [rent]
+        try ledger.record(Expense(merchant: "Rent", amount: 5_000, categoryID: ledger.categories[4].id, accountID: ledger.accounts[0].id, fixedExpenseID: rent.id), deductFromBalance: false)
+        rent.amount = 25_000
+        try ledger.saveFixedExpense(rent, for: now)
+        XCTAssertEqual(ledger.fixedReserve(at: now), 20_000)
+        XCTAssertEqual(ledger.fixedReserve(at: next), 20_000)
+        rent.archivedAt = now
+        try ledger.saveFixedExpense(rent, for: now)
+        XCTAssertEqual(ledger.fixedReserve(at: now), 0)
+        XCTAssertEqual(ledger.fixedReserve(at: next), 20_000)
+        XCTAssertEqual(ledger.spent(in: ledger.month()), 5_000)
     }
     func testLegacyOverfundedPlanStillLoadsButCannotBeIncreased() throws {
         var ledger = funded(); ledger.monthlyAllocation = 100_000
@@ -113,6 +145,103 @@ final class BudgetFundingTests: XCTestCase {
         XCTAssertEqual(ledger.budgetCapacity(), 30_000)
         XCTAssertEqual(ledger.spent(in: ledger.month()), 20_000)
         XCTAssertEqual(ledger.envelopeSpent(in: ledger.month()), 0)
+    }
+
+    func testFixedPickerCanLinkZelleWithoutCountingOtherTransfers() throws {
+        var ledger = funded()
+        let month = Date()
+        let rent = FixedExpense(name: "Rent", amount: 64_509)
+        try ledger.saveFixedExpense(rent, for: month)
+        var zelle = transaction("zelle", amount: 64_509, transfer: true, day: month)
+        zelle.merchant = "Zelle payment to landlord"
+        zelle.category = "TRANSFER_OUT"
+        let card = transaction("card", amount: 2000, transfer: true, day: month)
+        let credit = transaction("credit", amount: -400, pending: true, day: month)
+        try ledger.receiveBankActivity([BankActivityItem(id: "bank", transactions: [zelle, card, credit])])
+        let account = ledger.accounts[0]
+        let payments = ledger.fixedExpensePaymentCandidates(accountID: account.id, in: month)
+        XCTAssertEqual(Set(payments.keys), ["bank:" + zelle.id, "bank:" + card.id])
+        XCTAssertEqual(ledger.spent(in: ledger.month(at: month)), 0)
+        let payment = try XCTUnwrap(payments["bank:" + zelle.id])
+        try ledger.linkFixedExpensePayment(payment, to: rent.id, in: month)
+        try ledger.receiveBankActivity([BankActivityItem(id: "bank", transactions: [zelle, card, credit])])
+        XCTAssertEqual(ledger.fixedPaid(rent, at: month), 64_509)
+        XCTAssertEqual(ledger.spent(in: ledger.month(at: month)), 64_509)
+        XCTAssertEqual(ledger.envelopeSpent(in: ledger.month(at: month)), 0)
+        XCTAssertEqual(ledger.accounts, [account])
+        XCTAssertThrowsError(try ledger.linkFixedExpensePayment(payment, to: rent.id, in: month))
+        let expense = try XCTUnwrap(ledger.expenses.first)
+        try ledger.unlinkFixedBankPayment(expenseID: expense.id, transactionID: zelle.id)
+        XCTAssertEqual(ledger.spent(in: ledger.month(at: month)), 0)
+        XCTAssertNotNil(ledger.fixedExpensePaymentCandidates(accountID: account.id, in: month)["bank:" + zelle.id])
+    }
+
+    func testPendingFixedPaymentSettlesOnceWithPostedAmount() throws {
+        var ledger = funded()
+        let month = Date()
+        let bill = FixedExpense(name: "Phone", amount: 1700)
+        try ledger.saveFixedExpense(bill, for: month)
+        let pending = transaction("pending", amount: 1700, pending: true, day: month)
+        try ledger.receiveBankActivity([BankActivityItem(id: "bank", transactions: [pending])])
+        let account = ledger.accounts[0]
+        let payment = try XCTUnwrap(ledger.fixedExpensePaymentCandidates(accountID: account.id, in: month)["bank:" + pending.id])
+        try ledger.linkFixedExpensePayment(payment, to: bill.id, in: month)
+        ledger = try JSONDecoder.tender.decode(Ledger.self, from: JSONEncoder.tender.encode(ledger)).validated()
+        XCTAssertEqual(ledger.accounts.first?.available, account.available)
+        let restoredAccounts = ledger.accounts
+        let expenseID = try XCTUnwrap(ledger.expenses.first?.id)
+        XCTAssertEqual(ledger.fixedPending(bill, at: month), 1700)
+        XCTAssertEqual(ledger.fixedPaid(bill, at: month), 0)
+        XCTAssertEqual(ledger.fixedReserve(at: month), 1700)
+        XCTAssertEqual(ledger.spent(in: ledger.month(at: month)), 0)
+        XCTAssertTrue(ledger.fixedExpensePaymentCandidates(accountID: account.id, in: month).isEmpty)
+
+        var posted = transaction("posted", amount: 1681, day: month)
+        posted.pendingID = pending.id
+        for _ in 0..<2 { try ledger.receiveBankActivity([BankActivityItem(id: "bank", transactions: [posted])]) }
+        XCTAssertEqual(ledger.expenses.map(\.id), [expenseID])
+        XCTAssertEqual(ledger.expenses.first?.bankTransactionID, posted.id)
+        XCTAssertEqual(ledger.fixedPending(bill, at: month), 0)
+        XCTAssertEqual(ledger.fixedPaid(bill, at: month), 1681)
+        XCTAssertEqual(ledger.fixedReserve(at: month), 19)
+        XCTAssertEqual(ledger.spent(in: ledger.month(at: month)), 1681)
+        XCTAssertEqual(ledger.accounts, restoredAccounts)
+    }
+
+    func testRemovedPendingPaymentDoesNotRemainLinked() throws {
+        var ledger = funded()
+        let month = Date()
+        let bill = FixedExpense(name: "Phone", amount: 1700)
+        try ledger.saveFixedExpense(bill, for: month)
+        let pending = transaction("pending", amount: 1700, pending: true, day: month)
+        try ledger.receiveBankActivity([BankActivityItem(id: "bank", transactions: [pending])])
+        let accountID = ledger.accounts[0].id
+        let payment = try XCTUnwrap(ledger.fixedExpensePaymentCandidates(accountID: accountID, in: month)["bank:" + pending.id])
+        try ledger.linkFixedExpensePayment(payment, to: bill.id, in: month)
+        try ledger.receiveBankActivity([BankActivityItem(id: "bank", transactions: [])])
+        XCTAssertTrue(ledger.expenses.isEmpty)
+        XCTAssertEqual(ledger.fixedPending(bill, at: month), 0)
+        XCTAssertEqual(ledger.fixedReserve(at: month), 1700)
+    }
+
+    func testFixedPaymentReusesAnExactManualReceipt() throws {
+        var ledger = funded()
+        let month = Date()
+        let bill = FixedExpense(name: "Rent", amount: 1700)
+        try ledger.saveFixedExpense(bill, for: month)
+        let pending = transaction("pending", amount: 1700, pending: true, day: month)
+        let accountID = ledger.accounts[0].id
+        let receipt = Expense(merchant: pending.merchant, amount: pending.amountCents, categoryID: ledger.categories[0].id, accountID: accountID, date: month)
+        try ledger.record(receipt, deductFromBalance: false)
+        try ledger.receiveBankActivity([BankActivityItem(id: "bank", transactions: [pending])])
+        let candidates = ledger.fixedExpensePaymentCandidates(accountID: accountID, in: month)
+        XCTAssertEqual(Set(candidates.keys), ["bank:" + pending.id])
+        try ledger.linkFixedExpensePayment(XCTUnwrap(candidates["bank:" + pending.id]), to: bill.id, in: month)
+        XCTAssertEqual(ledger.expenses.map(\.id), [receipt.id])
+        try ledger.unlinkFixedBankPayment(expenseID: receipt.id, transactionID: pending.id)
+        XCTAssertEqual(ledger.expenses.map(\.id), [receipt.id])
+        XCTAssertNil(ledger.expenses.first?.bankTransactionID)
+        XCTAssertEqual(ledger.spent(in: ledger.month(at: month)), 1700)
     }
     func testGroceriesSuggestionTakesPriorityOverFoodAndDrinkPrimaryCategory() {
         let ledger = funded()

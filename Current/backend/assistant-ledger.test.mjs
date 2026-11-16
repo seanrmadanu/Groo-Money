@@ -2,13 +2,105 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
-import { newCloudState, publishLedger, applyAssistantChange, funding, findPurchases, stripUnverifiedOrigins, wipeCloudBankRecords } from './assistant-ledger.mjs';
+import { newCloudState, publishLedger, applyAssistantChange, assistantContext, readAppSection, funding, findPurchases, stripUnverifiedOrigins, wipeCloudBankRecords } from './assistant-ledger.mjs';
 
 const fixture = JSON.parse(await readFile(new URL('../shared/assistant-funding.json', import.meta.url)));
+
+test('assistant fixed reserves are scoped to the selected month', () => {
+  const s = state();
+  const november = assistantContext(s, now, '2026-11');
+  applyAssistantChange(s, command(s, 'fixed_expense', { month: '2026-12', name: 'Wi-Fi', amountCents: 5000 }), 'chatgpt', now);
+  assert.deepEqual(assistantContext(s, now, '2026-11').fixedExpenses, november.fixedExpenses);
+  assert.equal(assistantContext(s, now, '2026-12').fixedExpenses.find(f => f.name === 'Wi-Fi').monthlyCents, 5000);
+  assert.equal(assistantContext(s, now, '2027-01').fixedExpenses.some(f => f.name === 'Wi-Fi'), false);
+});
 const now = new Date(fixture.now), accountID = fixture.ledger.accounts[0].id, categoryID = fixture.ledger.categories[0].id;
 function state() { const s = newCloudState('owner'); publishLedger(s, { expectedRevision: 0, timeZone: fixture.timeZone, ledger: structuredClone(fixture.ledger) }, now); return s; }
 function command(s, kind, args, extra = {}) { return { requestID: randomUUID(), issuedAt: fixture.now, expectedRevision: s.revision, kind, arguments: args, ...extra }; }
 function purchase(extra = {}) { return { merchant: 'Lunch', amountCents: 1200, accountID, categoryID, date: fixture.now, deductFromBalance: false, ...extra }; }
+
+test('bank links survive older phone uploads, stay private in reads, and clear with bank data', () => {
+  const s = state();
+  const bankPurchaseID = 'production:checking:posted-store-charge';
+  const item = { id: randomUUID(), name: 'Eggs', quantity: 1, unit: 'each', checked: true, observations: [], bankPurchaseID, purchasedAt: fixture.now };
+  const upload = structuredClone(s.ledger);
+  upload.groceries.push(item);
+  publishLedger(s, { ledger: upload, expectedRevision: s.revision, timeZone: s.timeZone, groceryBankLinksVersion: 1 }, now);
+  const older = structuredClone(s.ledger);
+  delete older.groceries[0].bankPurchaseID;
+  publishLedger(s, { ledger: older, expectedRevision: s.revision, timeZone: s.timeZone }, now);
+  assert.equal(s.ledger.groceries[0].bankPurchaseID, bankPurchaseID);
+  const read = readAppSection(s, { section: 'groceries' }, now).items[0];
+  assert.equal(read.bankPurchaseLinked, true);
+  assert.equal(read.bankPurchaseID, undefined);
+  wipeCloudBankRecords(s);
+  assert.equal(s.ledger.groceries[0].bankPurchaseID, undefined);
+  assert.equal(s.ledger.groceries[0].purchasedAt, undefined);
+  assert.equal(s.ledger.groceries[0].checked, false);
+});
+
+test('synced future plans survive older uploads and drive assistant reads and edits after rollover', () => {
+  const s = state();
+  const december = new Date('2026-12-01T08:00:00Z');
+  const ledger = structuredClone(s.ledger);
+  ledger.monthlyBudgetPlans = { '2026-12': { total: 100000, envelopeAllocations: { [categoryID]: 25000 } } };
+  publishLedger(s, { expectedRevision: s.revision, timeZone: s.timeZone, ledger }, now);
+  const olderUpload = structuredClone(s.ledger);
+  delete olderUpload.monthlyBudgetPlans;
+  publishLedger(s, { expectedRevision: s.revision, timeZone: s.timeZone, ledger: olderUpload }, now);
+  assert.equal(assistantContext(s, new Date(december - 1)).monthlyAllocationCents, 0);
+  assert.equal(assistantContext(s, december).monthlyAllocationCents, 100000);
+  assert.equal(readAppSection(s, { section: 'envelopes' }, december).items[0].limit, 25000);
+  assert.equal(readAppSection(s, { section: 'shopping', categoryID, amountCents: 20000 }, december).envelopeAfterCents, 5000);
+
+  const allocations = Object.fromEntries(s.ledger.categories.map(c => [c.id, 0]));
+  allocations[categoryID] = 20000;
+  applyAssistantChange(s, command(s, 'monthly_allocations', { totalCents: 30000, allocations }, { issuedAt: december.toISOString() }), 'chatgpt', december);
+  assert.equal(assistantContext(s, december).monthlyAllocationCents, 30000);
+  assert.equal(assistantContext(s, now).monthlyAllocationCents, 0);
+});
+
+test('assistant writes a December plan while preserving November and ignoring the current funding cap', () => {
+  const s = state();
+  const november = Object.fromEntries(s.ledger.categories.map(c => [c.id, c.id === categoryID ? 9000 : 0]));
+  applyAssistantChange(s, command(s, 'monthly_allocations', { totalCents: 9000, allocations: november }), 'chatgpt', now);
+  const decemberBefore = assistantContext(s, now, '2026-12');
+  assert.equal(decemberBefore.budgetMonth, '2026-12');
+  assert.equal(decemberBefore.monthlyAllocationCents, 0);
+  assert.equal(decemberBefore.envelopes.find(c => c.id === categoryID).allocationCents, 0);
+  assert.equal(decemberBefore.budgetFundingLimitCents, null);
+
+  const allocations = { ...november, [categoryID]: 23000 };
+  const result = applyAssistantChange(s, command(s, 'monthly_allocations', { month: '2026-12', totalCents: 100000, allocations }), 'chatgpt', now);
+  assert.equal(result.budgetMonth, '2026-12');
+  assert.deepEqual(s.ledger.monthlyBudgetPlans['2026-12'], { total: 100000, envelopeAllocations: { [categoryID]: 23000 } });
+  assert.equal(assistantContext(s, now).monthlyAllocationCents, 9000);
+  assert.equal(assistantContext(s, now, '2026-12').monthlyAllocationCents, 100000);
+  assert.equal(assistantContext(s, now, '2026-12').envelopes.find(c => c.id === categoryID).allocationCents, 23000);
+  assert.equal(s.ledger.fixedExpenses[0].amount, fixture.ledger.fixedExpenses[0].amount);
+});
+
+test('month-specific allocation validates the target month and preserves other plans on failure', () => {
+  const s = state();
+  const allocations = Object.fromEntries(s.ledger.categories.map(c => [c.id, c.id === categoryID ? 40000 : 0]));
+  const before = structuredClone(s);
+  assert.throws(() => applyAssistantChange(s, command(s, 'monthly_allocations', { month: '2026-11', totalCents: 40000, allocations }), 'chatgpt', now), /balance after fixed expenses/);
+  assert.throws(() => applyAssistantChange(s, command(s, 'monthly_allocations', { month: '2026-12', totalCents: 39999, allocations }), 'chatgpt', now), /monthly total/);
+  assert.throws(() => applyAssistantChange(s, command(s, 'monthly_allocations', { month: '2026-13', totalCents: 40000, allocations }), 'chatgpt', now), /YYYY-MM/);
+  assert.deepEqual(s, before);
+});
+
+test('assistant edits an envelope in the selected month and preserves other allocations', () => {
+  const s = state();
+  const allocations = Object.fromEntries(s.ledger.categories.map(c => [c.id, c.id === categoryID ? 10000 : 0]));
+  applyAssistantChange(s, command(s, 'monthly_allocations', { month: '2026-12', totalCents: 40000, allocations }), 'chatgpt', now);
+  const saved = applyAssistantChange(s, command(s, 'save_envelope', { month: '2026-12', name: 'Savings', symbol: 'banknote', allocationCents: 23000 }), 'chatgpt', now);
+  assert.equal(saved.budgetMonth, '2026-12');
+  const december = assistantContext(s, now, '2026-12');
+  assert.equal(december.envelopes.find(c => c.id === saved.entityID).allocationCents, 23000);
+  assert.equal(december.envelopes.find(c => c.id === categoryID).allocationCents, 10000);
+  assert.equal(assistantContext(s, now).envelopes.find(c => c.id === saved.entityID).allocationCents, 0);
+});
 
 test('shared financial fixture caps allocations at balance minus fixed reserves and rejects atomically', () => {
   const s = state(); assert.equal(funding(s.ledger, now, s.timeZone).available, fixture.expectedAvailableCents);
@@ -17,6 +109,23 @@ test('shared financial fixture caps allocations at balance minus fixed reserves 
   const before = structuredClone(s);
   assert.throws(() => applyAssistantChange(s, command(s, 'monthly_allocations', { totalCents: 30001, allocations }), 'chatgpt', now));
   assert.deepEqual(s, before);
+});
+
+test('a linked pending payment stays outside posted spending and fixed funding until settlement', () => {
+  const s = state();
+  const ledger = structuredClone(s.ledger);
+  const payment = { id: randomUUID(), merchant: 'Zelle rent', amount: 20000, accountID, categoryID, date: fixture.now, note: '',
+    bankTransactionID: 'production:bank:pending-rent', importedFromBank: true, fixedExpenseID: ledger.fixedExpenses[0].id, bankPaymentPending: true };
+  ledger.expenses.push(payment);
+  publishLedger(s, { ledger, expectedRevision: s.revision, timeZone: s.timeZone }, now);
+  assert.equal(funding(s.ledger, now, s.timeZone).reserve, 20000);
+  assert.equal(readAppSection(s, { section: 'report' }, now).totalCents, 1000);
+
+  const settled = structuredClone(s.ledger);
+  Object.assign(settled.expenses[0], { bankPaymentPending: false, bankTransactionID: 'production:bank:posted-rent', amount: 19500 });
+  publishLedger(s, { ledger: settled, expectedRevision: s.revision, timeZone: s.timeZone }, now);
+  assert.equal(funding(s.ledger, now, s.timeZone).reserve, 500);
+  assert.equal(readAppSection(s, { section: 'report' }, now).fixedExpenseCents, 19500);
 });
 test('immediate purchase save is idempotent, source-bound and preserves bank balance when already reflected', () => {
   const s = state(), cmd = command(s, 'record_purchase', purchase());

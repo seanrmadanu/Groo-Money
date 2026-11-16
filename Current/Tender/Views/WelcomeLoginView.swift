@@ -12,11 +12,12 @@ struct WelcomeLoginView: View {
             VStack(alignment: .leading, spacing: 28) {
                 HStack {
                     Image(systemName: "leaf.circle").font(.title)
-                    Text("tender").font(.system(.title, design: .serif).weight(.medium))
+                    Text("tender").font(.title.bold()).foregroundStyle(Ink.heading)
                 }.padding(.top, 30).accessibilityElement(children: .combine)
+                PaperDivider()
                 VStack(alignment: .leading, spacing: 12) {
-                    Text("A little clarity.\nA fresh start.")
-                        .font(.system(.largeTitle, design: .serif).weight(.semibold))
+                    Text("Sign in to Tender")
+                        .font(.largeTitle.bold()).foregroundStyle(Ink.heading)
                         .fixedSize(horizontal: false, vertical: true)
                     Text("Sign in or create an account to start your ledger.")
                         .font(.body).foregroundStyle(Ink.muted)
@@ -28,10 +29,26 @@ struct WelcomeLoginView: View {
                                 .frame(maxWidth: .infinity, minHeight: 52)
                         }.buttonStyle(PrimaryButton())
                         Button { Task { await auth.googleLogin() } } label: {
-                            Text("Continue with Google").font(.headline)
-                                .frame(maxWidth: .infinity, minHeight: 54)
-                                .background(Ink.paper, in: RoundedRectangle(cornerRadius: 14))
-                                .overlay(RoundedRectangle(cornerRadius: 14).stroke(Ink.line))
+                            HStack(spacing: 12) {
+                                Image("GoogleSignInLogo")
+                                    .frame(width: 20, height: 20)
+                                    .accessibilityHidden(true)
+                                Text("Continue with Google")
+                                    .font(.headline)
+                                    .foregroundStyle(Color(red: 227.0 / 255, green: 227.0 / 255, blue: 227.0 / 255))
+                                    .multilineTextAlignment(.center)
+                            }
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 8)
+                            .frame(maxWidth: .infinity, minHeight: 54)
+                            .background(
+                                Color(red: 19.0 / 255, green: 19.0 / 255, blue: 20.0 / 255),
+                                in: RoundedRectangle(cornerRadius: 14)
+                            )
+                            .overlay {
+                                RoundedRectangle(cornerRadius: 14)
+                                    .strokeBorder(Color(red: 142.0 / 255, green: 145.0 / 255, blue: 143.0 / 255))
+                            }
                         }.buttonStyle(.plain)
                         // Native Apple styling; no authorization request until account setup is complete.
                         SignInWithAppleButton(.continue) { _ in } onCompletion: { _ in }
@@ -61,7 +78,7 @@ struct WelcomeLoginView: View {
             }
             .padding(24).frame(maxWidth: 520).frame(maxWidth: .infinity)
         }
-        .background { Ink.paper.ignoresSafeArea(); Engraving().frame(height: 350).frame(maxHeight: .infinity, alignment: .top).ignoresSafeArea() }
+        .background { PaperBackground() }
         .foregroundStyle(Ink.green)
         .disabled(auth.busy)
         .sheet(isPresented: $emailForm) { NavigationStack { EmailAccountView() } }

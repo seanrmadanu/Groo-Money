@@ -6,8 +6,11 @@ struct RecurringList: View {
     @State private var suggestion: SubscriptionSuggestion?
     private var suggestions: [SubscriptionSuggestion] { store.ledger.subscriptionSuggestions }
     var body: some View {
-        SectionHeading(title: "Know what’s coming.", subtitle: "Subscriptions, bills, and the little renewals.")
-        PaperCard { AmountRow(label: "Monthly equivalent", amount: store.ledger.activeRecurring.reduce(0) { $0 + $1.monthlyEquivalent }); AmountRow(label: "Reserved for next 30 days", amount: store.ledger.upcomingReserve()) }
+        PaperCard {
+            AmountRow(label: "Monthly equivalent", amount: store.ledger.activeRecurring.reduce(0) { $0 + $1.monthlyEquivalent })
+            PaperDivider()
+            AmountRow(label: "Reserved for next 30 days", amount: store.ledger.upcomingReserve())
+        }
         NavigationLink { EmailSubscriptionsView() } label: {
             Label("Trials & subscription emails", systemImage: "envelope")
         }
@@ -34,7 +37,15 @@ struct RecurringList: View {
             SectionHeading(title: "Possible subscriptions", subtitle: "Bank and recorded purchases · review before adding")
             ForEach(suggestions) { candidate in
                 Button { suggestion = candidate } label: {
-                    HStack { VStack(alignment: .leading) { Text(candidate.merchant); Text("\(candidate.occurrences) similar charges · \(candidate.cycle.rawValue)\(candidate.occurrences == 2 ? " · Early hint" : "")").font(.caption) }; Spacer(); Text(Money.format(candidate.amount)) }
+                    HStack(spacing: 12) {
+                        MerchantBadge(name: candidate.merchant, logoURL: candidate.logoURL ?? store.merchantLogoURL(for: candidate.merchant))
+                        VStack(alignment: .leading) {
+                            Text(candidate.merchant)
+                            Text("\(candidate.occurrences) similar charges · \(candidate.cycle.rawValue)\(candidate.occurrences == 2 ? " · Early hint" : "")").font(.caption)
+                        }
+                        Spacer()
+                        Text(Money.format(candidate.amount))
+                    }
                 }.frame(minHeight: 48)
                 Button("Ignore suggestion", role: .destructive) {
                     _ = store.update { ledger in
@@ -49,14 +60,27 @@ struct RecurringList: View {
         ForEach(store.ledger.recurring.sorted { $0.nextDue < $1.nextDue }) { bill in
             Button { edit = bill } label: {
                 PaperCard {
-                    HStack { CategoryIcon(symbol: "repeat"); VStack(alignment: .leading, spacing: 4) { HStack { Text(bill.name).font(.headline); AssistantBadge(origin: bill.assistantOrigin, edited: bill.assistantLastEdit) }; Text("\(bill.cycle.rawValue) · \(bill.nextDue.formatted(date: .abbreviated, time: .omitted))").font(.caption).foregroundStyle(Ink.muted) }; Spacer(); Text(bill.renewalAmountUnknown == true ? "Price unknown" : Money.format(bill.amount)).font(.headline) }
+                    HStack(spacing: 12) {
+                        MerchantBadge(name: bill.name, logoURL: store.merchantLogoURL(for: bill.name))
+                        VStack(alignment: .leading, spacing: 4) {
+                            HStack {
+                                Text(bill.name).font(.headline)
+                                AssistantBadge(origin: bill.assistantOrigin, edited: bill.assistantLastEdit)
+                            }
+                            Text("\(bill.cycle.rawValue) · \(bill.nextDue.formatted(date: .abbreviated, time: .omitted))")
+                                .font(.caption).foregroundStyle(Ink.muted)
+                        }
+                        Spacer()
+                        Text(bill.renewalAmountUnknown == true ? "Price unknown" : Money.format(bill.amount)).font(.headline)
+                    }
                     Text(bill.cancelledAt != nil ? "Cancelled · history retained" : bill.trialEndsAt != nil ? "Trial · renewal estimate" : (bill.source ?? "Manually tracked")).font(.caption).foregroundStyle(Ink.muted)
                     if let mailbox = bill.sourceMailbox { Text(mailbox).font(.caption).foregroundStyle(Ink.muted) }
                     if let charge = store.ledger.possibleChargeAfterCancellation(bill) {
                         Label("Possible charge after cancellation: " + Money.format(charge.amountCents) + " on " + charge.date + ". Review in bank purchases.", systemImage: "exclamationmark.triangle").font(.caption).foregroundStyle(Ink.warning)
                     }
                     if bill.cancelledAt == nil {
-                        Label(bill.remind ? (bill.trialEndsAt != nil ? "Reminder requested · three days before" : "Reminder requested · one day before") : "Reminders off", systemImage: bill.remind ? "bell" : "bell.slash").font(.caption).foregroundStyle(Ink.muted)
+                        let lead = bill.reminderLeadDays ?? bill.defaultReminderLeadDays
+                        Label(bill.remind ? "Reminder requested · \(lead) \(lead == 1 ? "day" : "days") before" : "Reminders off", systemImage: bill.remind ? "bell" : "bell.slash").font(.caption).foregroundStyle(Ink.muted)
                     }
                 }
             }.buttonStyle(.plain)
@@ -71,22 +95,76 @@ struct RecurringForm: View {
     @Environment(\.dismiss) private var dismiss
     var existing: RecurringBill? = nil
     var suggestion: SubscriptionSuggestion? = nil
+    var quickDraft: SubscriptionDraft? = nil
+    var onSaved: (() -> Void)? = nil
     @State private var name = ""
     @State private var amount = ""
     @State private var category: UUID?
     @State private var due = Date()
     @State private var cycle = BillingCycle.monthly
     @State private var remind = false
+    @State private var leadDays = 1
+    @State private var isTrial = false
+    @State private var dueDateConfirmed = true
     @State private var account: UUID?
     @State private var delete = false
     @State private var cancelled = false
     @State private var initialized = false
     @State private var saving = false
-    private var valid: Bool { !name.trimmingCharacters(in: .whitespaces).isEmpty && ((Money.cents(amount) ?? 0) > 0 || (existing?.renewalAmountUnknown == true && amount.isEmpty)) && !saving }
+    private var reminderDate: Date? {
+        RecurringBill.reminderDate(before: due, leadDays: leadDays)
+    }
+    private var valid: Bool {
+        let validPrice = (Money.cents(amount) ?? 0) > 0 || ((isTrial || existing?.renewalAmountUnknown == true) && amount.isEmpty)
+        let validReminder = quickDraft == nil || !remind || (reminderDate ?? .distantPast) > .now
+        return !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && validPrice && dueDateConfirmed && validReminder && !saving
+    }
     var body: some View {
         Form {
-            Section("Payment") { TenderField("Name", text: $name); TenderField("Amount (USD)", text: $amount, numeric: true); Picker("Category", selection: $category) { Text("Uncategorized").tag(UUID?.none); ForEach(store.ledger.categories) { Text($0.name).tag(Optional($0.id)) } }; Picker("Repeats", selection: $cycle) { ForEach(BillingCycle.allCases, id: \.self) { Text($0.rawValue).tag($0) } }; DatePicker("Next due", selection: $due, displayedComponents: .date) }
-            Section { Toggle(existing?.trialEndsAt != nil ? "Remind me three days before at 9 AM" : "Remind me one day before at 9 AM", isOn: $remind).disabled(cancelled) } footer: { Text("Tender asks for notification access when you save a reminder. Due dates within one day may be too close for a reminder.") }
+            Section("Payment") {
+                TenderField("Name", text: $name)
+                if quickDraft != nil {
+                    Toggle("Free trial", isOn: $isTrial)
+                        .onChange(of: isTrial) { wasTrial, trial in
+                            if leadDays == (wasTrial ? 3 : 1) { leadDays = trial ? 3 : 1 }
+                        }
+                }
+                TenderField(isTrial ? "Renewal price (optional)" : "Amount (USD)", text: $amount, numeric: true)
+                Picker("Category", selection: $category) {
+                    Text("Uncategorized").tag(UUID?.none)
+                    ForEach(store.ledger.categories) { Text($0.name).tag(Optional($0.id)) }
+                }
+                Picker("Repeats", selection: $cycle) {
+                    ForEach(BillingCycle.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                }
+                DatePicker(isTrial ? "Trial ends" : quickDraft == nil ? "Next due" : "Next billing date",
+                           selection: Binding(get: { due }, set: { due = $0; dueDateConfirmed = true }),
+                           displayedComponents: .date)
+                if !dueDateConfirmed {
+                    Button("Use \(due.formatted(date: .abbreviated, time: .omitted))") { dueDateConfirmed = true }
+                }
+            }
+            Section("Reminder") {
+                Toggle("Remind me before billing", isOn: $remind).disabled(cancelled)
+                if remind && !cancelled {
+                    Picker("Days before", selection: $leadDays) {
+                        ForEach([1, 2, 3, 7, 14, 30], id: \.self) { days in
+                            Text("\(days) \(days == 1 ? "day" : "days")").tag(days)
+                        }
+                    }
+                    if dueDateConfirmed, let reminderDate {
+                        if reminderDate > .now {
+                            LabeledContent("Remind at", value: reminderDate.formatted(date: .abbreviated, time: .shortened))
+                        } else if quickDraft != nil {
+                            Text("That reminder time has passed. Choose fewer days or turn off the reminder.")
+                                .font(.footnote).foregroundStyle(Ink.warning)
+                        }
+                    }
+                    if store.ledger.appPreferences?.remindersEnabled == false {
+                        Text("Tender reminders are off in Settings.").font(.footnote).foregroundStyle(Ink.warning)
+                    }
+                }
+            }
             if existing != nil {
                 Section {
                     Toggle("Cancelled with provider", isOn: $cancelled)
@@ -99,10 +177,42 @@ struct RecurringForm: View {
                 }
                 Section { Button("Delete Recurring Payment", role: .destructive) { delete = true } }
             }
-        }.paperForm().navigationTitle(existing == nil ? "New Recurring Payment" : "Recurring Payment").navigationBarTitleDisplayMode(.inline)
+        }.paperForm().navigationTitle(quickDraft != nil ? "Review Subscription" : existing == nil ? "New Recurring Payment" : "Recurring Payment").navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }; ToolbarItem(placement: .confirmationAction) { Button("Save") { Task { await save(paid: false) } }.disabled(!valid) } }
-            .onAppear { guard !initialized else { return }; initialized = true; account = store.ledger.activeAccounts.first?.id; category = store.ledger.categories.last?.id; if let candidate = suggestion { name = candidate.merchant; amount = Money.input(candidate.amount); due = candidate.nextDue; cycle = candidate.cycle }; if let e = existing { name = e.name; amount = e.renewalAmountUnknown == true ? "" : Money.input(e.amount); category = e.categoryID; due = e.nextDue; cycle = e.cycle; remind = e.remind; cancelled = e.cancelledAt != nil } }
+            .onAppear(perform: loadDetails)
             .confirmationDialog("Delete this recurring payment?", isPresented: $delete, titleVisibility: .visible) { Button("Delete", role: .destructive) { if store.update({ if let id = existing?.id { $0.archiveRecurring(id) } }) { Task { await store.refreshReminders() }; dismiss() } } }
+    }
+    private func loadDetails() {
+        guard !initialized else { return }
+        initialized = true
+        account = store.ledger.activeAccounts.first?.id
+        category = store.ledger.categories.last?.id
+        if let draft = quickDraft {
+            name = draft.name
+            amount = draft.amount.map(Money.input) ?? ""
+            cycle = draft.cycle ?? .monthly
+            isTrial = draft.isTrial
+            leadDays = draft.isTrial ? 3 : 1
+            remind = true
+            dueDateConfirmed = draft.dueDate != nil
+            if let date = draft.dueDate { due = date }
+            category = nil
+        } else if let e = existing {
+            name = e.name
+            amount = e.renewalAmountUnknown == true ? "" : Money.input(e.amount)
+            category = e.categoryID
+            due = e.nextDue
+            cycle = e.cycle
+            remind = e.remind
+            isTrial = e.trialEndsAt != nil
+            leadDays = e.reminderLeadDays ?? e.defaultReminderLeadDays
+            cancelled = e.cancelledAt != nil
+        } else if let candidate = suggestion {
+            name = candidate.merchant
+            amount = Money.input(candidate.amount)
+            due = candidate.nextDue
+            cycle = candidate.cycle
+        }
     }
     private func save(paid: Bool) async {
         guard valid else { return }
@@ -115,7 +225,10 @@ struct RecurringForm: View {
         bill.remind = remind && !cancelled; bill.renewalAmountUnknown = cents == 0
         bill.cancelledAt = cancelled ? (existing?.cancelledAt ?? Date()) : nil
         if let suggestion { bill.source = "Estimated from purchase history"; bill.bankSuggestionID = suggestion.id }
-        if bill.trialEndsAt != nil { bill.trialEndsAt = due }
+        if isTrial { bill.trialEndsAt = due }
+        if quickDraft != nil || existing?.reminderLeadDays != nil || leadDays != bill.defaultReminderLeadDays {
+            bill.reminderLeadDays = leadDays
+        }
         if let existing {
             bill.id = existing.id
             let sameSchedule = existing.cycle == cycle && Calendar.current.isDate(existing.nextDue, inSameDayAs: due)
@@ -130,25 +243,59 @@ struct RecurringForm: View {
             if paid, let account { try ledger.record(Expense(merchant: name, amount: cents, categoryID: category, accountID: account, note: "Recurring payment"), deductFromBalance: ledger.accounts.first(where: { $0.id == account })?.bankAccountKey == nil) }
             if let i = ledger.recurring.firstIndex(where: { $0.id == bill.id }) { ledger.recurring[i] = bill } else { ledger.recurring.append(bill) }
         }
-        if result { await store.refreshReminders(); dismiss() }
+        if result {
+            await store.refreshReminders()
+            if let onSaved { onSaved() } else { dismiss() }
+        }
     }
 }
 struct AccountForm: View {
     @Environment(LedgerStore.self) private var store
-    @Environment(\.dismiss) private var dismiss
     private enum AddFlow: String, Identifiable {
         case explanation, manual
         var id: String { rawValue }
     }
+    private struct CashEdit: Identifiable {
+        var account: Account? = nil
+        var id: String { account?.id.uuidString ?? "new-cash-wallet" }
+    }
     @State private var addFlow: AddFlow?
     @State private var showPlaid = false
-    @State private var cashAmount = ""
-    @State private var cashSaved = false
+    @State private var cashEdit: CashEdit?
     @State private var pendingPlaid = false
-    private var cashWallet: Account? { store.ledger.activeAccounts.first { $0.isCash == true } }
     var body: some View {
+        let accounts = store.ledger.activeAccounts
         Form {
-            Section("Add an account") {
+            Section { BankSyncStatusView() }.paperListRows()
+            if let notice = store.bankImportNotice { Section { Label(notice, systemImage: "checkmark.circle") }.paperListRows() }
+            Section("Your accounts (\(accounts.count))") {
+                if !accounts.isEmpty { LabeledContent("Total available", value: Money.format(store.ledger.available)) }
+                ForEach(accounts) { account in
+                    if account.isCash == true && account.bankAccountKey == nil {
+                        HStack(spacing: 12) {
+                            NavigationLink { AccountDetailView(accountID: account.id) } label: {
+                                VStack(alignment: .leading, spacing: 6) {
+                                    Text(account.name)
+                                    Label("Cash wallet", systemImage: "banknote").font(.caption).foregroundStyle(.secondary)
+                                }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+                            }.buttonStyle(.plain).accessibilityIdentifier("account-\(account.name)")
+                            Button { cashEdit = CashEdit(account: account) } label: {
+                                Text(Money.format(account.available)).monospacedDigit().underline()
+                                    .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+                            }.buttonStyle(.borderless)
+                                .accessibilityLabel("Edit \(account.name) balance")
+                                .accessibilityValue(Money.format(account.available))
+                                .accessibilityIdentifier("cash-balance-\(account.name)")
+                        }.padding(.vertical, 4)
+                    } else {
+                        NavigationLink { AccountDetailView(accountID: account.id) } label: {
+                            VStack(alignment: .leading, spacing: 6) {
+                                HStack { Text(account.name); Spacer(); Text(Money.format(account.available)).monospacedDigit() }
+                                Label(account.bankAccountKey == nil ? "Offline account" : "Connected through Plaid", systemImage: account.bankAccountKey == nil ? "pencil" : "link").font(.caption).foregroundStyle(.secondary)
+                            }.padding(.vertical, 4)
+                        }.accessibilityIdentifier("account-\(account.name)")
+                    }
+                }
                 Button { showPlaid = true } label: {
                     Label("Import Bank Account via Plaid", systemImage: "building.columns")
                         .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
@@ -157,34 +304,13 @@ struct AccountForm: View {
                     Label("Add Offline Account", systemImage: "square.and.pencil")
                         .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                 }.accessibilityIdentifier("add-info-manually")
-            }
-            Section {
-                HStack {
-                    Text("USD").font(.subheadline).foregroundStyle(.secondary)
-                    TenderField("Cash on hand", text: $cashAmount, numeric: true)
-                        .accessibilityLabel("Cash on hand (USD)").accessibilityIdentifier("cash-on-hand")
+                if !accounts.contains(where: { $0.isCash == true }) {
+                    Button { cashEdit = CashEdit() } label: {
+                        Label("Add Cash", systemImage: "banknote")
+                            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                    }.accessibilityIdentifier("add-cash")
                 }
-                Button(cashWallet == nil ? "Add Cash" : "Update Cash") { saveCash() }
-                    .disabled(Money.cents(cashAmount) == nil)
-                    .accessibilityIdentifier("save-cash")
-                if cashSaved { Label("Cash saved", systemImage: "checkmark.circle").font(.footnote) }
-            } header: { Text("Cash") } footer: {
-                Text("Track the cash you have on hand. Keep this amount and cash purchases up to date manually.")
-            }
-            Section { BankSyncStatusView() }
-            if let notice = store.bankImportNotice { Section { Label(notice, systemImage: "checkmark.circle") } }
-            Section("Your accounts (\(store.ledger.activeAccounts.count))") {
-                if !store.ledger.activeAccounts.isEmpty { LabeledContent("Total available", value: Money.format(store.ledger.available)) }
-                if store.ledger.activeAccounts.isEmpty { Text("Add an account to start tracking purchases.").foregroundStyle(.secondary) }
-                ForEach(store.ledger.activeAccounts) { account in
-                    NavigationLink { AccountDetailView(accountID: account.id) } label: {
-                        VStack(alignment: .leading, spacing: 6) {
-                            HStack { Text(account.name); Spacer(); Text(Money.format(account.available)).monospacedDigit() }
-                            Label(account.bankAccountKey == nil ? "Offline account" : "Connected through Plaid", systemImage: account.bankAccountKey == nil ? "pencil" : "link").font(.caption).foregroundStyle(.secondary)
-                        }.padding(.vertical, 4)
-                    }.accessibilityIdentifier("account-\(account.name)")
-                }
-            }
+            }.paperListRows()
             if store.ledger.accounts.contains(where: { $0.isArchived == true }) {
                 Section("Removed cards · history retained") {
                     ForEach(store.ledger.accounts.filter { $0.isArchived == true }) { account in
@@ -194,10 +320,12 @@ struct AccountForm: View {
                         }
                     }
                     Text("Restored cards use their saved ledger balance. Review the balance before recording purchases.").font(.caption)
-                }
+                }.paperListRows()
             }
-        }.scrollIndicators(.hidden).paperForm().navigationTitle("Accounts").navigationBarTitleDisplayMode(.inline)
+        }.paperForm().paperTitle("Accounts")
+            .pullToRefresh(.accounts)
             .sheet(isPresented: $showPlaid) { NavigationStack { BankConnectionView() } }
+            .sheet(item: $cashEdit) { edit in NavigationStack { CashBalanceEditor(account: edit.account) } }
             .sheet(item: $addFlow, onDismiss: {
                 if pendingPlaid { pendingPlaid = false; showPlaid = true }
             }) { flow in
@@ -213,16 +341,56 @@ struct AccountForm: View {
                 }.presentationDetents(flow == .explanation ? [.medium, .large] : [.large])
                     .presentationDragIndicator(.hidden)
             }
-            .onAppear { cashAmount = cashWallet.map { Money.input($0.available) } ?? "" }
-            .onChange(of: cashAmount) { _, _ in cashSaved = false }
     }
-    private func saveCash() {
-        guard let cents = Money.cents(cashAmount) else { return }
-        cashSaved = store.update { ledger in
-            if let cashWallet { ledger.setBalance(accountID: cashWallet.id, available: cents) }
-            else { ledger.accounts.append(Account(name: "Cash", available: cents, isCash: true)) }
+}
+
+private struct CashBalanceEditor: View {
+    @Environment(LedgerStore.self) private var store
+    @Environment(\.dismiss) private var dismiss
+    @State private var amount: String
+    @State private var saveError: String?
+    let account: Account?
+
+    init(account: Account?) {
+        self.account = account
+        _amount = State(initialValue: account.map { Money.input($0.available) } ?? "")
+    }
+
+    var body: some View {
+        Form {
+            TenderField("Cash on hand (USD)", text: $amount, numeric: true, autofocus: true)
+                .accessibilityIdentifier("cash-on-hand")
+        }.paperForm().navigationTitle(account?.name ?? "Add Cash").navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Save", action: save).disabled(Money.cents(amount) == nil)
+                        .accessibilityIdentifier("save-cash")
+                }
+            }
+            .alert("Cash couldn’t be saved", isPresented: Binding(get: { saveError != nil }, set: { if !$0 { saveError = nil } })) {
+                Button("OK", role: .cancel) { saveError = nil }
+            } message: { Text(saveError ?? "") }
+    }
+
+    private func save() {
+        guard let cents = Money.cents(amount) else { return }
+        if store.update({ ledger in
+            if let account {
+                guard let current = ledger.activeAccounts.first(where: { $0.id == account.id }),
+                      current.isCash == true, current.bankAccountKey == nil,
+                      current.available == account.available, current.balanceRevision == account.balanceRevision else { throw LedgerError.staleEdit }
+                if cents != current.available { ledger.setBalance(accountID: current.id, available: cents) }
+            } else {
+                guard !ledger.activeAccounts.contains(where: { $0.isCash == true }) else { throw LedgerError.staleEdit }
+                ledger.accounts.append(Account(name: "Cash", available: cents, isCash: true))
+            }
+        }) {
+            dismiss()
+        } else {
+            saveError = store.error
+            store.error = nil
         }
-        if cashSaved { UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil) }
     }
 }
 
@@ -297,7 +465,7 @@ struct AccountDetailView: View {
                     LabeledContent("Available balance", value: Money.format(account.available))
                     Text(account.bankAccountKey == nil ? "Manual account · no bank connection" : "Connected through Plaid · updates automatically").font(.caption).foregroundStyle(.secondary)
                     Text("Updated \(account.updated.formatted(date: .abbreviated, time: .shortened))").font(.caption).foregroundStyle(.secondary)
-                }
+                }.paperListRows()
                 if account.isArchived != true && account.bankAccountKey == nil { Section {
                     NavigationLink("Update Balance") { ManualAccountForm(existing: account) }
                 } }
@@ -318,14 +486,14 @@ struct AccountDetailView: View {
                             if let balance = details.currentBalance { LabeledContent("Current balance", value: Money.format(balance)) }
                         }
                         Text("Balances and bank activity update automatically. Your bank may take time to post new purchases.").font(.footnote).foregroundStyle(.secondary)
-                    }
+                    }.paperListRows()
                 }
                 Section("Purchases (\(purchases.count))") {
                     if purchases.isEmpty { Text("Your purchases for this account will appear here.").foregroundStyle(.secondary) }
                     ForEach(purchases) { expense in
                         Button { selectedExpense = expense } label: { ExpenseListRow(expense: expense) }.buttonStyle(.plain)
                     }
-                }
+                }.paperListRows()
                 if account.isArchived != true {
                     Section {
                         Button("Delete Card", systemImage: "trash", role: .destructive) { deletingCard = true }
@@ -335,6 +503,7 @@ struct AccountDetailView: View {
 
             }
         }.paperForm().navigationTitle(account?.name ?? "Account").navigationBarTitleDisplayMode(.inline)
+            .pullToRefresh(.accounts)
             .confirmationDialog("Delete this card and archive its information?", isPresented: $deletingCard, titleVisibility: .visible) {
                 Button("Delete Card", role: .destructive) {
                     if store.update({ $0.archiveCardAndHistory(accountID) }) { Task { await store.refreshReminders() }; dismiss() }
@@ -350,7 +519,7 @@ struct AccountDetailView: View {
 struct SubscriptionsView: View {
     @State private var adding = false
     var body: some View {
-        PaperScreen { RecurringList() }.navigationTitle("Subscriptions")
+        PaperScreen { RecurringList() }.paperTitle("Subscriptions").pullToRefresh(.planning)
             .bottomAdd("Add subscription") { adding = true }
             .sheet(isPresented: $adding) { NavigationStack { RecurringForm() } }
     }
@@ -369,7 +538,8 @@ struct PossibleSubscriptionsView: View {
             let suggestions = store.ledger.possibleSubscriptions(for: account)
             if suggestions.isEmpty { Text("No possible subscriptions found yet.") }
             ForEach(suggestions) { suggestion in
-                HStack {
+                HStack(spacing: 12) {
+                    MerchantBadge(name: suggestion.merchant, logoURL: suggestion.logoURL ?? store.merchantLogoURL(for: suggestion.merchant))
                     VStack(alignment: .leading, spacing: 4) {
                         Text(suggestion.merchant)
                         Text("\(suggestion.cycle.rawValue) · \(suggestion.occurrences) similar charges").font(.caption).foregroundStyle(Ink.muted)
@@ -378,5 +548,6 @@ struct PossibleSubscriptionsView: View {
                 }
             }
         }.paperForm().navigationTitle("Possible subscriptions")
+            .pullToRefresh(.accounts)
     }
 }

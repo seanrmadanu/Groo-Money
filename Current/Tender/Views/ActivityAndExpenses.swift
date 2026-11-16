@@ -11,10 +11,11 @@ struct ActivityView: View {
 struct ExpenseListRow: View {
     @Environment(LedgerStore.self) private var store
     let expense: Expense
+    var showsIcon = true
     private var category: BudgetCategory? { store.ledger.categories.first { $0.id == expense.categoryID } }
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
-            CategoryIcon(symbol: category?.symbol ?? "tag")
+            if showsIcon { MerchantBadge(name: expense.merchant, logoURL: store.merchantLogoURL(for: expense.merchant)) }
             VStack(alignment: .leading, spacing: 5) {
                 HStack(spacing: 5) { Text(expense.merchant).font(.subheadline.weight(.semibold)); AssistantBadge(origin: expense.assistantOrigin, edited: expense.assistantLastEdit) }
                 Text("\(category?.name ?? "Unknown") · \(expense.date.formatted(.dateTime.month(.abbreviated).day()))").font(.caption).foregroundStyle(Ink.muted)
@@ -29,32 +30,62 @@ struct ExpenseListRow: View {
 }
 
 struct CategoryReviewView: View {
+    enum Scope {
+        case envelope(UUID), unassigned, fixed
+
+        func includes(_ entry: SpendingEntry) -> Bool {
+            switch self {
+            case .envelope(let id): entry.categoryID == id && entry.fixedExpenseID == nil
+            case .unassigned: entry.categoryID == nil && entry.fixedExpenseID == nil
+            case .fixed: entry.fixedExpenseID != nil
+            }
+        }
+    }
+
     @Environment(LedgerStore.self) private var store
-    var categoryID: UUID
-    var interval: DateInterval
-    var envelopeOnly = false
+    let scope: Scope
+    let interval: DateInterval
     @State private var selected: Expense?
+    @State private var selectedBank: BankTransaction?
     @State private var billsOnly = false
-    private var category: BudgetCategory? { store.ledger.categories.first { $0.id == categoryID } }
-    private var expenses: [Expense] {
-        store.ledger.expenses.filter { $0.categoryID == categoryID && $0.date >= interval.start && $0.date < interval.end && (!envelopeOnly || $0.fixedExpenseID == nil) }.sorted { $0.date > $1.date }
+    private var title: String {
+        switch scope {
+        case .envelope(let id): store.ledger.categories.first { $0.id == id }?.name ?? "Envelope"
+        case .unassigned: "Needs an envelope"
+        case .fixed: "Fixed expense payments"
+        }
     }
     var body: some View {
+        let entries = store.ledger.spendingEntries(in: interval).filter(scope.includes)
+        let expenses = Dictionary(uniqueKeysWithValues: store.ledger.expenses.map { ($0.id, $0) })
+        let bank = Dictionary(uniqueKeysWithValues: store.ledger.reviewableBankPurchases.map { ($0.id, $0) })
+        let billIDs = Set(entries.filter { entry in
+            entry.expenseID.flatMap { expenses[$0]?.attachment } != nil ||
+                entry.bankTransactionID.flatMap { store.ledger.bankTransactionDetails?[$0]?.attachments.isEmpty } == false
+        }.map(\.id))
+        let displayed = billsOnly ? entries.filter { billIDs.contains($0.id) } : entries
         PaperScreen {
-            SectionHeading(title: "Follow the paper trail.", subtitle: "\(interval.start.formatted(date: .abbreviated, time: .omitted)) – \(min(interval.end.addingTimeInterval(-1), Date()).formatted(date: .abbreviated, time: .omitted))")
+            Text("\(interval.start.formatted(date: .abbreviated, time: .omitted)) – \(interval.end.addingTimeInterval(-1).formatted(date: .abbreviated, time: .omitted))")
+                .font(.subheadline).foregroundStyle(Ink.muted)
             PaperCard {
-                AmountRow(label: "Spent in this period", amount: expenses.reduce(0) { $0 + $1.amount })
-                Text("\(expenses.count) expenses · \(expenses.filter { $0.attachment != nil }.count) attached bills").font(.caption).foregroundStyle(Ink.muted)
+                AmountRow(label: "Spent in this period", amount: entries.reduce(0) { $0 + $1.amount })
+                Text("\(entries.count) purchases · \(billIDs.count) with bills").font(.caption).foregroundStyle(Ink.muted)
                 Toggle("Show attached bills only", isOn: $billsOnly)
             }
-            if expenses.filter({ !billsOnly || $0.attachment != nil }).isEmpty {
-                EmptyNote(symbol: "receipt", title: "No bills to review yet.", message: "Attach a receipt when adding an expense, or turn off the bill filter.")
+            if displayed.isEmpty {
+                EmptyNote(symbol: "receipt", title: billsOnly ? "No attached bills" : "No purchases in this period", message: billsOnly ? "Turn off the bill filter to see all purchases." : "")
             }
-            ForEach(expenses.filter { !billsOnly || $0.attachment != nil }) { expense in
-                Button { selected = expense } label: { ExpenseListRow(expense: expense) }.buttonStyle(.plain)
+            ForEach(displayed) { entry in
+                if let expense = entry.expenseID.flatMap({ expenses[$0] }) {
+                    Button { selected = expense } label: { ExpenseListRow(expense: expense) }.buttonStyle(.plain)
+                } else if let transaction = entry.bankTransactionID.flatMap({ bank[$0] }) {
+                    Button { selectedBank = transaction } label: { BankActivityRow(transaction: transaction) }.buttonStyle(.plain)
+                }
             }
-        }.navigationTitle(category?.name ?? "Category").navigationBarTitleDisplayMode(.inline)
+        }.navigationTitle(title).navigationBarTitleDisplayMode(.inline)
+            .pullToRefresh(.planning)
             .sheet(item: $selected) { expense in NavigationStack { ExpenseDetail(expense: expense) } }
+            .sheet(item: $selectedBank) { transaction in NavigationStack { ReviewBankPurchase(transaction: transaction) } }
     }
 }
 struct ExpenseForm: View {
@@ -95,7 +126,7 @@ struct ExpenseForm: View {
                 TenderField("Merchant or description", text: $merchant)
                 TenderField("Amount (USD)", text: $amount, numeric: true)
                 Picker("Category", selection: $category) { Text("Choose").tag(UUID?.none); ForEach(store.ledger.categories) { Text($0.name).tag(Optional($0.id)) } }
-                if !store.ledger.activeFixedExpenses.isEmpty || fixedExpense != nil { FixedExpensePicker(selection: $fixedExpense) }
+                if !store.ledger.fixedExpenses(at: date).isEmpty || fixedExpense != nil { FixedExpensePicker(selection: $fixedExpense, date: date) }
                 Menu {
                     ForEach(store.ledger.activeAccounts) { source in
                         Button(source.name + (source.isCash == true ? " · Cash" : source.bankAccountKey == nil ? " · Offline" : " · Bank")) {
@@ -107,7 +138,7 @@ struct ExpenseForm: View {
                     if !store.ledger.activeAccounts.contains(where: { $0.isCash == true }) {
                         Button("Cash wallet") { cash = true; cashAccount = nil; deductFromBalance = true }
                     }
-                    Divider()
+                    PaperDivider()
                     Button("Add account…", systemImage: "plus.circle") { showAccounts = true }
                 } label: {
                     HStack {
@@ -135,6 +166,9 @@ struct ExpenseForm: View {
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }; ToolbarItem(placement: .confirmationAction) { Button("Save") { save() }.disabled(!valid) } }
             .onAppear { guard !initialized else { return }; initialized = true; fixedExpense = initialFixedExpenseID; amount = initialAmount; merchant = initialMerchant; category = initialCategory; account = initialAccount ?? store.ledger.activeAccounts.first(where: { $0.isCash != true })?.id; cash = store.ledger.activeAccounts.first(where: { $0.id == initialAccount })?.isCash == true; cashAccount = cash ? initialAccount : store.ledger.activeAccounts.first(where: { $0.isCash == true })?.id; deductFromBalance = cash || store.ledger.activeAccounts.first(where: { $0.id == account })?.bankAccountKey == nil }
             .onChange(of: account) { _, id in deductFromBalance = store.ledger.activeAccounts.first(where: { $0.id == id })?.bankAccountKey == nil }
+            .onChange(of: date) { _, date in
+                if let fixedExpense, !store.ledger.fixedExpenses(at: date).contains(where: { $0.id == fixedExpense }) { self.fixedExpense = nil }
+            }
             .onChange(of: cash) { _, value in deductFromBalance = value || store.ledger.activeAccounts.first(where: { $0.id == account })?.bankAccountKey == nil }
             .onChange(of: photo) { _, item in Task { do { if let data = try await item?.loadTransferable(type: Data.self) { await handlePhoto(data) } } catch { readError = "Couldn’t load this photo. Choose another image." } } }
             .fileImporter(isPresented: $imported, allowedContentTypes: [.pdf, .image]) { result in
@@ -173,7 +207,11 @@ struct ExpenseForm: View {
         do { if let attachment { file = try store.attach(attachment, extension: attachmentExt) } }
         catch { readError = "Couldn’t save the attachment. Free storage and try again."; return }
         if store.update({ ledger in
-            if let groceryID, ledger.groceries.first(where: { $0.id == groceryID })?.expenseID != nil { throw LedgerError.invalidExpense }
+            if let groceryID {
+                guard let grocery = ledger.groceries.first(where: { $0.id == groceryID }), grocery.purchasedAt == nil else {
+                    throw LedgerError.staleEdit
+                }
+            }
             let paidFrom: UUID
             if cash {
                 if let wallet = ledger.activeAccounts.first(where: { $0.isCash == true && ($0.id == cashAccount || cashAccount == nil) }) { paidFrom = wallet.id }
@@ -209,9 +247,21 @@ struct ExpenseDetail: View {
             }
             Section("Category") {
                 Picker("Envelope", selection: $category) { ForEach(store.ledger.categories) { Text($0.name).tag(Optional($0.id)) } }
-                if !store.ledger.activeFixedExpenses.isEmpty || fixedExpense != nil { FixedExpensePicker(selection: $fixedExpense) }
+                if !store.ledger.fixedExpenses(at: expense.date).isEmpty || fixedExpense != nil { FixedExpensePicker(selection: $fixedExpense, date: expense.date) }
                 Button("Save Category") {
-                    if store.update({ ledger in if let i = ledger.expenses.firstIndex(where: { $0.id == expense.id }), let category { ledger.expenses[i].categoryID = category; ledger.expenses[i].fixedExpenseID = fixedExpense } }) { dismiss() }
+                    if store.update({ ledger in
+                        guard let i = ledger.expenses.firstIndex(where: { $0.id == expense.id }), let category else { throw LedgerError.staleEdit }
+                        let saved = ledger.expenses[i]
+                        if fixedExpense == nil, saved.fixedExpenseID != nil, let bankID = saved.bankTransactionID,
+                           let transaction = (ledger.bankActivity ?? []).lazy.flatMap(\.transactions).first(where: { $0.id == bankID }),
+                           !transaction.canRecord {
+                            ledger.expenses[i].categoryID = category
+                            try ledger.unlinkFixedBankPayment(expenseID: saved.id, transactionID: bankID)
+                        } else {
+                            ledger.expenses[i].categoryID = category
+                            ledger.expenses[i].fixedExpenseID = fixedExpense
+                        }
+                    }) { dismiss() }
                 }
                 Text("Fixed-expense payments reduce that month's reserve and do not consume an envelope allocation. All purchases remain in Activity.").font(.caption)
             }
@@ -223,7 +273,14 @@ struct ExpenseDetail: View {
             } } }
             Section { Button("Delete Expense", role: .destructive) { deleting = true } } footer: { Text("Deleting reverses a balance deduction only if you haven’t replaced that account’s balance snapshot since recording it.") }
         }.paperForm().navigationTitle("Expense").navigationBarTitleDisplayMode(.inline).onAppear { category = expense.categoryID; fixedExpense = expense.fixedExpenseID }
-            .onChange(of: currentExpense) { _, updated in category = updated.categoryID; fixedExpense = updated.fixedExpenseID }
+            .pullToRefresh(.accounts)
+            .onChange(of: currentExpense) { previous, updated in
+                if category == previous.categoryID { category = updated.categoryID }
+                if fixedExpense == previous.fixedExpenseID { fixedExpense = updated.fixedExpenseID }
+            }
+            .onChange(of: store.ledger.expenses.contains { $0.id == expense.id }) { _, available in
+                if !available { dismiss() }
+            }
             .toolbar { Button("Done") { dismiss() } }.quickLookPreview($preview)
             .navigationDestination(isPresented: $editingPurchase) { ManualExpenseEditor(original: currentExpense) }
             .confirmationDialog("Delete this expense? Any still-applicable cash deduction will be reversed.", isPresented: $deleting, titleVisibility: .visible) { Button("Delete Expense", role: .destructive) {

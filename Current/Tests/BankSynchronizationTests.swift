@@ -31,6 +31,61 @@ final class BankSynchronizationTests: XCTestCase {
             XCTAssertEqual(ledger.accounts[0], saved)
         }
     }
+    func testBankColorBackfillsExistingLinksAndSurvivesUnavailableBranding() throws {
+        var ledger = Ledger.empty()
+        _ = try ledger.synchronizeBankAccounts([snapshot()], environment: "production", now: date)
+        let linkedAccountID = ledger.accounts[0].id
+        func colorSnapshot(_ color: String) throws -> BankSnapshot {
+            let json = """
+            {"id":"checking","name":"Checking","institutionName":"Example Bank","currency":"USD", "availableCents":12000,"retrievedAt":"2026-01-01T00:00:00Z","institutionPrimaryColor":"\(color)"}
+            """
+            var snapshot = try JSONDecoder.tender.decode(BankSnapshot.self, from: Data(json.utf8))
+            snapshot.retrievedAt = date.addingTimeInterval(60)
+            return snapshot
+        }
+        func savedColor() throws -> String? {
+            let data = try JSONEncoder.tender.encode(ledger.accounts[0].bankDetails)
+            let details = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+            return details["institutionPrimaryColor"] as? String
+        }
+        let invalid = try colorSnapshot("#1ABCFE00")
+        _ = try ledger.synchronizeBankAccounts([invalid], environment: "production", now: invalid.retrievedAt)
+        XCTAssertNil(try savedColor())
+        let branded = try colorSnapshot("#1abCfe")
+        _ = try ledger.synchronizeBankAccounts([branded], environment: "production", now: branded.retrievedAt)
+        XCTAssertEqual(ledger.accounts[0].id, linkedAccountID)
+        XCTAssertEqual(try savedColor(), "#1ABCFE")
+        let roundTrip = try JSONDecoder.tender.decode(Ledger.self, from: JSONEncoder.tender.encode(ledger))
+        XCTAssertEqual(roundTrip, ledger)
+        _ = try ledger.synchronizeBankAccounts([invalid], environment: "production", now: invalid.retrievedAt)
+        XCTAssertEqual(try savedColor(), "#1ABCFE")
+        XCTAssertEqual(ledger.accounts[0].available, 12000)
+        var omitted = branded
+        omitted.institutionPrimaryColor = nil
+        omitted.retrievedAt = branded.retrievedAt.addingTimeInterval(60)
+        _ = try ledger.synchronizeBankAccounts([omitted], environment: "production", now: omitted.retrievedAt)
+        XCTAssertEqual(try savedColor(), "#1ABCFE")
+        omitted.institutionPrimaryColor = "#123456"
+        _ = try ledger.synchronizeBankAccounts([omitted], environment: "production", now: omitted.retrievedAt)
+        XCTAssertEqual(try savedColor(), "#123456")
+    }
+    func testAppliedSnapshotKeepsSavedColorOnlyForTheSameLink() throws {
+        var ledger = Ledger.empty()
+        var branded = snapshot()
+        branded.institutionPrimaryColor = "#123456"
+        try ledger.applyBankSnapshot(branded, environment: "production")
+        let id = ledger.accounts[0].id
+        try ledger.applyBankSnapshot(snapshot(8_000), environment: "production")
+        XCTAssertEqual(ledger.accounts[0].bankDetails?.institutionPrimaryColor, "#123456")
+
+        var replacement = snapshot(9_000)
+        replacement.id = "replacement"
+        replacement.itemID = "new-item"
+        ledger.accounts[0].needsReconnection = true
+        try ledger.applyBankSnapshot(replacement, environment: "production", matching: id)
+        XCTAssertEqual(ledger.accounts[0].id, id)
+        XCTAssertNil(ledger.accounts[0].bankDetails?.institutionPrimaryColor)
+    }
     func testAutomaticRefreshPreservesRemovedCardsAndRequiresReauthorizationAfterRestore() throws {
         var ledger = Ledger.empty()
         _ = try ledger.synchronizeBankAccounts([snapshot()], environment: "production", now: date)

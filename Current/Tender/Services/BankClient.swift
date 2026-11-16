@@ -97,15 +97,24 @@ struct BankClient {
         let session = URLSession(configuration: config, delegate: NoBankRedirects(), delegateQueue: nil)
         defer { session.invalidateAndCancel() }
         let data: Data; let response: URLResponse
-        do { (data, response) = try await session.data(for: request) }
+        do {
+            if let accountScope, let accountAuth {
+                (data, response) = try await TenderAccountRequest.send(request, using: { try await TenderTrace.data(for: $0, in: session, operation: .bankHTTP) }, renew: { rejected in
+                    try await accountAuth.bankConfiguration(expectedScope: accountScope, replacing: rejected).token
+                })
+            } else {
+                (data, response) = try await TenderTrace.data(for: request, in: session, operation: .bankHTTP)
+            }
+        }
         catch let error as URLError where [.notConnectedToInternet, .networkConnectionLost, .dataNotAllowed, .internationalRoamingOff].contains(error.code) { throw BankError.offline }
         catch let error as URLError where error.code == .cancelled { throw CancellationError() }
         catch is CancellationError { throw CancellationError() }
+        catch let error as BankError { throw error }
         catch { throw BankError.message("Bank information couldn’t update. Your saved information is still available and may be outdated.") }
         if let accountScope, accountAuth?.storageKey != accountScope { throw BankError.message("Sign-in changed. Open Accounts again.") }
         guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode), data.count < 25_000_000 else {
             let code = (response as? HTTPURLResponse)?.statusCode
-            if code == 401 { throw BankError.message(accountScope == nil ? "The bridge access token was rejected. Check your saved configuration." : "Bank authorization was rejected. Sign in again. If this continues, the account bank service needs its latest update.") }
+            if code == 401 { throw BankError.message(accountScope == nil ? "The bridge access token was rejected. Check your saved configuration." : "The bank service couldn’t verify your Tender sign-in. Sign back into the same Tender account.") }
             if [400, 404, 409, 502, 503].contains(code ?? 0), let message = (try? JSONDecoder().decode([String: String].self, from: data))?["error"], message.count < 500 {
                 throw BankError.message(message)
             }

@@ -11,6 +11,10 @@ extension Ledger {
         var next = self
         next.expenses[index].merchant = merchant.trimmingCharacters(in: .whitespacesAndNewlines)
         next.expenses[index].amount = amount; next.expenses[index].date = date; next.expenses[index].categoryID = categoryID; next.expenses[index].note = note
+        if let fixedID = original.fixedExpenseID, MonthlyBudgetPlan.key(for: original.date) != MonthlyBudgetPlan.key(for: date),
+           !fixedExpenses(at: date).contains(where: { $0.id == fixedID }) {
+            next.expenses[index].fixedExpenseID = nil
+        }
         if original.balanceAppliedAt != nil && original.balanceRevision == next.accounts[a].balanceRevision {
             next.accounts[a].available += original.amount - amount; next.accounts[a].updated = Date()
         }

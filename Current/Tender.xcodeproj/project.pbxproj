@@ -18,11 +18,19 @@
 			remoteGlobalIDString = A00000000000000000000002;
 			remoteInfo = Tender;
 		};
+		D00000000000000000000022 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = A00000000000000000000001 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = A00000000000000000000002;
+			remoteInfo = Tender;
+		};
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXFileReference section */
 		A00000000000000000000009 /* Tender.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Tender.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		B00000000000000000000009 /* TenderUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; path = TenderUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		D00000000000000000000009 /* TenderServiceTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; path = TenderServiceTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
@@ -38,6 +46,7 @@
 /* Begin PBXFileSystemSynchronizedRootGroup section */
 		A00000000000000000000005 /* Tender */ = {isa = PBXFileSystemSynchronizedRootGroup; exceptions = (A00000000000000000000020 /* PBXFileSystemSynchronizedBuildFileExceptionSet */, ); explicitFileTypes = {}; explicitFolders = (); path = Tender; sourceTree = "<group>"; };
 		B00000000000000000000005 /* UITests */ = {isa = PBXFileSystemSynchronizedRootGroup; explicitFileTypes = {}; explicitFolders = (); path = UITests; sourceTree = "<group>"; };
+		D00000000000000000000005 /* ServiceTests */ = {isa = PBXFileSystemSynchronizedRootGroup; explicitFileTypes = {}; explicitFolders = (); path = ServiceTests; sourceTree = "<group>"; };
 /* End PBXFileSystemSynchronizedRootGroup section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -56,6 +65,13 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		D00000000000000000000007 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
@@ -64,6 +80,7 @@
 			children = (
 				A00000000000000000000005 /* Tender */,
 				B00000000000000000000005 /* UITests */,
+				D00000000000000000000005 /* ServiceTests */,
 				A00000000000000000000004 /* Products */,
 			);
 			sourceTree = "<group>";
@@ -73,6 +90,7 @@
 			children = (
 				A00000000000000000000009 /* Tender.app */,
 				B00000000000000000000009 /* TenderUITests.xctest */,
+				D00000000000000000000009 /* TenderServiceTests.xctest */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -124,6 +142,27 @@
 			productReference = B00000000000000000000009 /* TenderUITests.xctest */;
 			productType = "com.apple.product-type.bundle.ui-testing";
 		};
+		D00000000000000000000002 /* TenderServiceTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = D00000000000000000000011 /* Build configuration list for PBXNativeTarget "TenderServiceTests" */;
+			buildPhases = (
+				D00000000000000000000006 /* Sources */,
+				D00000000000000000000007 /* Frameworks */,
+				D00000000000000000000008 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				D00000000000000000000021 /* PBXTargetDependency */,
+			);
+			fileSystemSynchronizedGroups = (
+				D00000000000000000000005 /* ServiceTests */,
+			);
+			name = TenderServiceTests;
+			productName = TenderServiceTests;
+			productReference = D00000000000000000000009 /* TenderServiceTests.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -156,6 +195,7 @@
 			targets = (
 				A00000000000000000000002 /* Tender */,
 				B00000000000000000000002 /* TenderUITests */,
+				D00000000000000000000002 /* TenderServiceTests */,
 			);
 		};
 /* End PBXProject section */
@@ -169,6 +209,13 @@
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 		B00000000000000000000008 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		D00000000000000000000008 /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -192,6 +239,13 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		D00000000000000000000006 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
@@ -199,6 +253,11 @@
 			isa = PBXTargetDependency;
 			target = A00000000000000000000002 /* Tender */;
 			targetProxy = B00000000000000000000022 /* PBXContainerItemProxy */;
+		};
+		D00000000000000000000021 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = A00000000000000000000002 /* Tender */;
+			targetProxy = D00000000000000000000022 /* PBXContainerItemProxy */;
 		};
 /* End PBXTargetDependency section */
 
@@ -208,6 +267,7 @@
 			buildSettings = {
 				CLANG_ENABLE_MODULES = YES;
 				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_TESTABILITY = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
 				SDKROOT = iphoneos;
 				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
@@ -233,7 +293,7 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 10;
+				CURRENT_PROJECT_VERSION = 11;
 				DEVELOPMENT_TEAM = M955JC8G35;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = Tender/Info.plist;
@@ -261,7 +321,7 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 10;
+				CURRENT_PROJECT_VERSION = 11;
 				DEVELOPMENT_TEAM = M955JC8G35;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = Tender/Info.plist;
@@ -308,6 +368,44 @@
 			};
 			name = Release;
 		};
+		D00000000000000000000014 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CODE_SIGN_STYLE = Automatic;
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.sean.tender.servicetests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SUPPORTED_PLATFORMS = iphonesimulator;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Tender.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/Tender";
+			};
+			name = Debug;
+		};
+		D00000000000000000000015 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CODE_SIGN_STYLE = Automatic;
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.sean.tender.servicetests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SUPPORTED_PLATFORMS = iphonesimulator;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Tender.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/Tender";
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -334,6 +432,15 @@
 			buildConfigurations = (
 				B00000000000000000000014 /* Debug */,
 				B00000000000000000000015 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		D00000000000000000000011 /* Build configuration list for PBXNativeTarget "TenderServiceTests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				D00000000000000000000014 /* Debug */,
+				D00000000000000000000015 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;

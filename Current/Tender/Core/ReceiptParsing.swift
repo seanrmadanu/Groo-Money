@@ -149,3 +149,49 @@ public enum ShelfLabelParser {
         return matches.count == 1 ? matches.first?.name : nil
     }
 }
+
+extension Ledger {
+    public mutating func applyGroceryReceipt(_ lines: [ReceiptLine], key: String, on date: Date, now: Date = Date()) throws {
+        guard !lines.isEmpty, lines.count <= 500, !key.isEmpty, key.count <= 128,
+              lines.allSatisfy({ !$0.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
+                  $0.name.utf16.count <= 80 && $0.name.rangeOfCharacter(from: .controlCharacters) == nil && (1...999).contains($0.quantity) && (1...99_999_999_999).contains($0.total) }) else {
+            throw LedgerError.invalidExpense
+        }
+        let calendar = Calendar.current
+        guard calendar.startOfDay(for: date) <= now else { throw LedgerError.futureExpense }
+        guard !groceries.contains(where: { $0.groceryReceiptKey == key }),
+              !(archivedItems?.groceries.contains { $0.groceryReceiptKey == key } ?? false) else { return }
+        let purchaseDate = min(date, now)
+        var candidates = Dictionary(grouping: groceries.indices.filter { index in
+            let item = groceries[index]
+            return item.purchasedAt == nil && item.expenseID == nil && item.bankPurchaseID == nil &&
+                calendar.isDate(item.plannedAt ?? now, inSameDayAs: date)
+        }, by: { groceryReceiptName(groceries[$0].name) })
+        var extras: [GroceryItem] = []
+        var next = self
+        for line in lines {
+            let name = groceryReceiptName(line.name)
+            if !name.isEmpty, let matches = candidates[name], matches.count == 1,
+               let index = matches.first, line.quantity >= groceries[index].quantity {
+                candidates.removeValue(forKey: name)
+                next.groceries[index].checked = true
+                next.groceries[index].purchasedAt = purchaseDate
+                next.groceries[index].groceryReceiptKey = key
+                let surplus = line.quantity - groceries[index].quantity
+                if surplus > 0 {
+                    extras.append(GroceryItem(name: line.name, quantity: surplus, checked: true, purchasedAt: purchaseDate, groceryReceiptKey: key))
+                }
+            } else {
+                extras.append(GroceryItem(name: line.name, quantity: line.quantity, checked: true, purchasedAt: purchaseDate, groceryReceiptKey: key))
+            }
+        }
+        next.groceries.insert(contentsOf: extras, at: 0)
+        self = try next.validated()
+    }
+}
+
+private func groceryReceiptName(_ name: String) -> String {
+    name.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: Locale(identifier: "en_US_POSIX"))
+        .components(separatedBy: CharacterSet.alphanumerics.inverted)
+        .filter { !$0.isEmpty }.joined(separator: " ")
+}

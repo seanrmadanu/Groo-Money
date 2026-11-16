@@ -28,6 +28,15 @@ final class TenderUITests: XCTestCase {
     private func tap(_ element: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
         reveal(element, file: file, line: line); element.tap()
     }
+    private func openShoppingFromQuickAccess() {
+        let shopping = app.buttons["open-shopping"]
+        if !shopping.exists {
+            let explore = app.buttons["explore-tender"]
+            tap(explore.exists ? explore : app.buttons["setup-quick-access"])
+        }
+        tap(shopping)
+        XCTAssertTrue(app.navigationBars["Shopping Mode"].waitForExistence(timeout: 5))
+    }
     private func openMonthlyAllocations() {
         let button = app.buttons["edit-monthly-allocations"]
         // The selection bar overlays content that XCTest sometimes calls hittable.
@@ -75,8 +84,9 @@ final class TenderUITests: XCTestCase {
         app.terminate(); app.launchArguments = ["--ui-testing", "--preserve-test-ledger"]; app.launch()
         XCTAssertTrue(app.buttons["Record Purchase"].waitForExistence(timeout: 10))
     }
-    private func openProfilePhotoFromHome() {
-        tap(app.buttons["profile-photo-button"])
+    private func openProfilePhoto() {
+        app.tabBars.buttons["Settings"].tap()
+        tap(app.buttons["profile-settings-header"])
         XCTAssertTrue(app.navigationBars["Profile"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.tabBars.buttons["Settings"].isSelected)
         XCTAssertFalse(app.sheets.firstMatch.exists)
@@ -128,6 +138,40 @@ final class TenderUITests: XCTestCase {
         XCTAssertTrue(total.label.contains("$1,200.00"))
         saveScreen("Monthly budget stays independent of added envelopes and can be changed")
     }
+    func testNextMonthPlanSavesWithoutAffectingThisMonth() {
+        app.tabBars.buttons["Budgets"].tap()
+        let title = app.staticTexts["budget-month-title"]
+        XCTAssertTrue(title.waitForExistence(timeout: 5))
+        let thisMonth = title.label
+        let total = app.buttons["edit-monthly-allocations"]
+        let currentTotal = total.label
+        let previous = app.buttons["budget-previous-month"]
+        let next = app.buttons["budget-next-month"]
+        let monthMenu = app.buttons["budget-month-menu"]
+
+        XCTAssertEqual(previous.frame.midY, title.frame.midY, accuracy: 3)
+        XCTAssertEqual(monthMenu.frame.midY, title.frame.midY, accuracy: 3)
+        XCTAssertEqual(next.frame.midY, title.frame.midY, accuracy: 3)
+        XCTAssertLessThan(title.frame.maxX, previous.frame.minX)
+        XCTAssertGreaterThan(total.frame.minY, title.frame.maxY)
+
+        tap(next)
+        XCTAssertNotEqual(title.label, thisMonth)
+        XCTAssertEqual(monthMenu.label, "Next month")
+        openMonthlyAllocations()
+        enter("monthly-budget-input", "1000")
+        enter("Groceries monthly allocation in US dollars", "250")
+        tap(app.buttons["save-monthly-allocations"])
+        XCTAssertTrue(total.label.contains("$1,000.00"))
+
+        tap(app.buttons["budget-previous-month"])
+        XCTAssertEqual(title.label, thisMonth)
+        XCTAssertEqual(total.label, currentTotal)
+        restart(); app.tabBars.buttons["Budgets"].tap()
+        tap(app.buttons["budget-next-month"])
+        XCTAssertTrue(total.label.contains("$1,000.00"))
+    }
+
     func testBudgetEditingReplacesNavigationAndDoneRestoresIt() {
         app.tabBars.buttons["Budgets"].tap()
         app.navigationBars.buttons["Edit"].tap()
@@ -150,6 +194,7 @@ final class TenderUITests: XCTestCase {
         XCTAssertTrue(spent.waitForExistence(timeout: 5))
         XCTAssertTrue(spent.label.contains("$10.00"), spent.label)
         app.tabBars.buttons["Budgets"].tap()
+        tap(app.buttons["edit-fixed-expenses"])
         tap(app.buttons["add-fixed-expense"])
         enter("fixed-expense-name", "Rent"); enter("fixed-expense-amount", "200")
         tap(app.buttons["save-fixed-expense"])
@@ -181,6 +226,169 @@ final class TenderUITests: XCTestCase {
         app.navigationBars.buttons.firstMatch.tap()
         reveal(capacity); XCTAssertTrue(capacity.label.contains("$300.00"), capacity.label)
     }
+    func testNovaWakeShowsListeningAndCloses() {
+        app.terminate()
+        app.launchArguments = ["--ui-testing", "--nova-wake-test"]
+        app.launch()
+        app.tabBars.buttons["Settings"].tap()
+        tap(app.buttons["nova-settings"])
+        tap(app.buttons["try-nova"])
+        XCTAssertTrue(app.navigationBars["Nova"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Nova is listening"].waitForExistence(timeout: 5))
+        saveScreen("Nova listening screen")
+        tap(app.buttons["Stop Listening"])
+        XCTAssertTrue(app.staticTexts["Nova is listening"].waitForNonExistence(timeout: 5))
+        tap(app.navigationBars["Nova"].buttons["Close"])
+        XCTAssertTrue(app.navigationBars["Hey Nova"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.staticTexts["Nova is listening"].exists)
+    }
+
+    func testVoiceModeReviewsAndSavesGroceryCommand() {
+        tap(app.buttons["open-voice"])
+        let assistant = app.navigationBars["Nova"]
+        XCTAssertTrue(assistant.waitForExistence(timeout: 5))
+        tap(app.buttons["Add two oat milks to groceries"])
+        tap(app.buttons["voice-review"])
+        XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "oat milks")).firstMatch.exists)
+        saveScreen("Nova change review")
+        tap(app.buttons["voice-save"])
+        XCTAssertTrue(app.staticTexts["voice-feedback"].waitForExistence(timeout: 5))
+        tap(assistant.buttons["Close"])
+        app.tabBars.buttons["Groceries"].tap()
+        XCTAssertTrue(app.staticTexts["oat milks"].waitForExistence(timeout: 5))
+    }
+
+    func testNovaQueryFollowUpAndAudioControls() {
+        tap(app.buttons["open-voice"])
+        XCTAssertTrue(app.navigationBars["Nova"].waitForExistence(timeout: 5))
+        tap(app.buttons["Spending this month"])
+        tap(app.buttons["voice-review"])
+        let firstReply = app.staticTexts["voice-feedback"]
+        XCTAssertTrue(firstReply.waitForExistence(timeout: 5))
+        let firstAnswer = firstReply.label
+        let composer = app.descendants(matching: .any)["voice-transcript"]
+        tap(composer)
+        composer.typeText("What about last month?")
+        tap(app.buttons["voice-review"])
+        XCTAssertTrue(app.staticTexts["What about last month?"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["voice-feedback"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Ready"].exists)
+        XCTAssertNotEqual(app.staticTexts["voice-feedback"].label, firstAnswer)
+        XCTAssertEqual(app.staticTexts.matching(NSPredicate(format: "label == %@", "What about last month?")).count, 1)
+        tap(app.buttons["Replay reply"])
+        XCTAssertTrue(app.staticTexts["Speaking"].waitForExistence(timeout: 5))
+        tap(app.buttons["Mute replies"])
+        XCTAssertTrue(app.staticTexts["Ready"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Unmute replies"].exists)
+    }
+
+    func testNovaShortcutEditingAndCancelLeaveGroceriesUnchanged() {
+        tap(app.buttons["open-voice"])
+        tap(app.buttons["nova-settings-menu"])
+        tap(app.buttons["Session shortcuts"])
+        enter("Shortcut phrase", "weekly list")
+        enter("Request", "Add two oat milks to groceries")
+        tap(app.buttons["Save Shortcut"])
+        tap(app.buttons["nova-edit-shortcut-weekly list"])
+        let request = app.textFields["Request"]
+        tap(request)
+        request.typeText("?")
+        tap(app.buttons["Save Shortcut"])
+        tap(app.buttons["nova-edit-shortcut-weekly list"])
+        XCTAssertEqual(request.value as? String, "Add two oat milks to groceries?")
+        tap(app.buttons["nova-shortcut-delete"])
+        XCTAssertFalse(app.buttons["nova-edit-shortcut-weekly list"].exists)
+        tap(app.buttons["Done"])
+
+        tap(app.buttons["Add two oat milks to groceries"])
+        tap(app.buttons["voice-review"])
+        XCTAssertTrue(app.buttons["voice-save"].waitForExistence(timeout: 5))
+        tap(app.buttons["Cancel Change"])
+        XCTAssertFalse(app.buttons["voice-save"].exists)
+        XCTAssertTrue(app.staticTexts["voice-feedback"].waitForExistence(timeout: 5))
+        tap(app.navigationBars["Nova"].buttons["Close"])
+        app.tabBars.buttons["Groceries"].tap()
+        XCTAssertFalse(app.staticTexts["oat milks"].exists)
+    }
+
+    func testNovaRestoresInteractionAfterNativeHandoffAndClearsChat() {
+        tap(app.buttons["open-voice"])
+        let composer = app.descendants(matching: .any)["voice-transcript"]
+        tap(composer)
+        composer.typeText("Open subscriptions")
+        tap(app.buttons["voice-review"])
+        let destination = app.navigationBars["Subscriptions"]
+        XCTAssertTrue(destination.waitForExistence(timeout: 5))
+        tap(destination.buttons.firstMatch)
+        XCTAssertTrue(app.navigationBars["Nova"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Open subscriptions"].exists)
+        tap(app.buttons["Speak"])
+        XCTAssertTrue(app.staticTexts["Listening"].waitForExistence(timeout: 5))
+        tap(app.buttons["nova-settings-menu"])
+        tap(app.buttons["Clear Chat"])
+        XCTAssertTrue(app.staticTexts["Ready"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.staticTexts["Open subscriptions"].exists)
+        XCTAssertTrue(app.buttons["Account balances"].exists)
+    }
+
+    func testShoppingItemDictationUsesAnEditableName() {
+        openShoppingFromQuickAccess()
+        tap(app.buttons["Dictate item name"])
+        let nav = app.navigationBars["Dictate Item Name"]
+        XCTAssertTrue(nav.waitForExistence(timeout: 5))
+        XCTAssertFalse(nav.buttons["Use Name"].isEnabled)
+        let label = app.descendants(matching: .any).matching(identifier: "dictated-item-name").firstMatch
+        tap(label)
+        label.typeText("LaCroix")
+        saveScreen("Item name review")
+        tap(nav.buttons["Use Name"])
+        let item = app.descendants(matching: .any).matching(identifier: "shopping-item-name").firstMatch
+        XCTAssertEqual(item.value as? String, "LaCroix")
+    }
+
+    func testQuickAccessSetupPersistsAndExploreOpensShopping() {
+        app.terminate()
+        app.launchArguments = ["--ui-testing", "--reset-quick-access-setup"]
+        app.launch()
+        tap(app.buttons["setup-quick-access"])
+        XCTAssertTrue(app.navigationBars["Quick Actions Shortcut"].waitForExistence(timeout: 5))
+        tap(app.buttons["complete-quick-access-setup"])
+        XCTAssertTrue(app.staticTexts["quick-access-complete"].waitForExistence(timeout: 5))
+
+        app.terminate()
+        app.launchArguments = ["--ui-testing"]
+        app.launch()
+        tap(app.buttons["explore-tender"])
+        XCTAssertTrue(app.navigationBars["Explore Tender"].waitForExistence(timeout: 5))
+        tap(app.buttons["open-shopping"])
+        XCTAssertTrue(app.navigationBars["Shopping Mode"].waitForExistence(timeout: 5))
+    }
+
+    func testFixedExpensePickerSavesPendingAndTransferPayments() {
+        app.terminate(); app.launchArguments = ["--ui-testing", "--budget-funding-test"]; app.launch()
+        XCTAssertTrue(app.buttons["Record Purchase"].waitForExistence(timeout: 10))
+        app.tabBars.buttons["Budgets"].tap()
+        tap(app.buttons["edit-fixed-expenses"])
+        tap(app.buttons["add-fixed-expense"])
+        enter("fixed-expense-name", "Rent"); enter("fixed-expense-amount", "200")
+        tap(app.buttons["save-fixed-expense"])
+        tap(app.buttons.containing(.staticText, identifier: "Rent").firstMatch)
+        tap(app.buttons["Checking"])
+        let nav = app.navigationBars["Transactions"]
+        XCTAssertTrue(nav.waitForExistence(timeout: 5))
+        let pending = app.buttons["select-payment-bank:production:funding-item:pending"]
+        let transfer = app.buttons["select-payment-bank:production:funding-item:transfer"]
+        XCTAssertFalse(nav.buttons["Save"].isEnabled)
+        XCTAssertTrue(pending.isEnabled)
+        tap(pending)
+        XCTAssertTrue(transfer.isEnabled)
+        tap(transfer)
+        tap(nav.buttons["Save"])
+        XCTAssertTrue(app.navigationBars["Fixed Expense"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@ AND label CONTAINS %@", "Pending payments", "$15.00")).firstMatch.exists)
+        XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@ AND label CONTAINS %@", "Payments recorded", "$100.00")).firstMatch.exists)
+    }
+
     func testEmailSignupUsesNameForProfileWithoutSeparateNamingStep() {
         app.terminate(); app.launchArguments = ["--ui-testing", "--signup-ui-test"]; app.launch()
         tap(app.buttons["Continue with email"])
@@ -205,7 +413,7 @@ final class TenderUITests: XCTestCase {
         tap(app.buttons["ai-connections-settings"])
         XCTAssertTrue(app.staticTexts["Stored on this phone"].waitForExistence(timeout: 5))
         tap(app.buttons["ai-enable"]); tap(app.buttons.matching(identifier: "ai-confirm-enable").firstMatch)
-        XCTAssertTrue(app.buttons["ai-sync-now"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Cloud sync is on"].waitForExistence(timeout: 5))
         tap(app.buttons["ai-fixture-purchase"])
         tap(app.buttons["ai-fixture-fixed"])
         app.tabBars.buttons["Budgets"].tap()
@@ -229,6 +437,19 @@ final class TenderUITests: XCTestCase {
         tap(app.buttons.matching(identifier: "confirm-archive-expense").firstMatch)
         XCTAssertTrue(app.navigationBars["Transactions"].waitForExistence(timeout: 5))
         XCTAssertFalse(app.staticTexts["Corrected AI lunch"].exists)
+    }
+    func testCloudSyncAutomaticallyRetriesTimedOutUpload() {
+        app.terminate(); app.launchArguments = ["--ui-testing", "--ai-connections-test", "--ai-timeout-test"]; app.launch()
+        XCTAssertTrue(app.buttons["Record Purchase"].waitForExistence(timeout: 10))
+        app.tabBars.buttons["Settings"].tap()
+        tap(app.buttons["ai-connections-settings"])
+        tap(app.buttons["ai-enable"]); tap(app.buttons.matching(identifier: "ai-confirm-enable").firstMatch)
+        XCTAssertTrue(app.staticTexts["Cloud sync is on"].waitForExistence(timeout: 5))
+        accounts(); addAccount("Retry checking", "500")
+        app.tabBars.buttons["Home"].tap()
+        let warning = app.staticTexts.containing(NSPredicate(format: "label BEGINSWITH %@", "Cloud sync")).firstMatch
+        XCTAssertTrue(warning.waitForExistence(timeout: 5))
+        XCTAssertTrue(warning.waitForNonExistence(timeout: 12), "Tender should recover without a sync button tap.")
     }
     func testAIChangesProfileRemindersAndGroceriesAndOpensSettingsOnce() {
         app.terminate(); app.launchArguments = ["--ui-testing", "--ai-connections-test"]; app.launch()
@@ -334,14 +555,27 @@ final class TenderUITests: XCTestCase {
         tap(app.buttons["Go Back"])
         XCTAssertFalse(app.buttons["continue-manual-account"].exists)
         addAccount("Manual Checking", "123.45")
+        XCTAssertFalse(app.textFields["cash-on-hand"].exists)
+        tap(app.buttons["add-cash"])
         let field = app.textFields["cash-on-hand"]
-        tap(field); field.typeText("42.50")
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        field.typeText("42.50")
         tap(app.buttons["save-cash"])
-        reveal(app.buttons["account-Cash"])
+        let balance = app.buttons["cash-balance-Cash"]
+        reveal(balance)
+        XCTAssertEqual(balance.value as? String, "$42.50")
         restart(); accounts()
-        XCTAssertEqual(app.textFields["cash-on-hand"].value as? String, "42.50")
-        tap(app.textFields["cash-on-hand"])
-        app.textFields["cash-on-hand"].typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 5) + "30.00")
+        XCTAssertFalse(app.buttons["add-cash"].exists)
+        tap(balance)
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        XCTAssertEqual(field.value as? String, "42.50")
+        field.typeText("1.00")
+        tap(app.navigationBars.buttons["Cancel"])
+        reveal(balance)
+        XCTAssertEqual(balance.value as? String, "$42.50")
+        tap(balance)
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        field.typeText("30.00")
         tap(app.buttons["save-cash"])
         reveal(app.buttons["account-Cash"])
         XCTAssertEqual(app.buttons.matching(identifier: "account-Cash").count, 1)
@@ -429,6 +663,17 @@ final class TenderUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Daily spending · USD"].exists)
         saveScreen("Activity weekly statistics")
     }
+    func testSettingsPreviewsAndDismissesLoadingScreen() {
+        app.tabBars.buttons["Settings"].tap()
+        tap(app.buttons["preview-loading-screen"])
+        let loading = app.staticTexts["Loading balances"]
+        XCTAssertTrue(loading.waitForExistence(timeout: 5), app.debugDescription)
+        saveScreen("Loading screen preview")
+        tap(app.buttons["dismiss-loading-preview"])
+        XCTAssertTrue(loading.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(app.navigationBars["Settings"].exists)
+    }
+
     func testSettingsProfileIdentityNameAndPhotoRoute() {
         app.terminate(); app.launchArguments = ["--ui-testing", "--profile-settings-test"]; app.launch()
         app.tabBars.buttons["Settings"].tap()
@@ -444,11 +689,8 @@ final class TenderUITests: XCTestCase {
         tap(app.buttons["change-profile-photo"])
         XCTAssertTrue(app.buttons["profile-choose-photo"].waitForExistence(timeout: 5))
         app.tabBars.buttons["Home"].tap()
-        let profileButton = app.buttons["profile-photo-button"].frame
-        XCTAssertEqual(profileButton.width, 60.8, accuracy: 1)
-        XCTAssertEqual(profileButton.height, 60.8, accuracy: 1)
-        XCTAssertEqual(profileButton.width, profileButton.height, accuracy: 1)
-        saveScreen("Smaller circular Home profile button")
+        XCTAssertFalse(app.buttons["profile-photo-button"].exists)
+        XCTAssertTrue(app.tabBars.buttons["Settings"].exists)
         app.terminate(); app.launchArguments = ["--ui-testing", "--preserve-test-ledger", "--profile-settings-test"]; app.launch()
         app.tabBars.buttons["Settings"].tap()
         XCTAssertEqual(app.staticTexts["profile-display-name"].label, "Test Member Updated")
@@ -466,7 +708,7 @@ final class TenderUITests: XCTestCase {
     }
     func testProfilePhotoCropSaveReeditCancelAndRemove() {
         app.terminate(); app.launchArguments = ["--ui-testing", "--profile-photo-test"]; app.launch()
-        openProfilePhotoFromHome()
+        openProfilePhoto()
         XCTAssertTrue(app.buttons["profile-choose-photo"].exists)
         XCTAssertFalse(app.buttons["profile-adjust-photo"].exists)
         tap(app.buttons["profile-test-photo"])
@@ -483,10 +725,10 @@ final class TenderUITests: XCTestCase {
         tap(app.buttons["profile-save-crop"])
         XCTAssertTrue(app.buttons["profile-adjust-photo"].waitForExistence(timeout: 5))
         app.tabBars.buttons["Home"].tap()
-        XCTAssertEqual(app.buttons["profile-photo-button"].value as? String, "Photo set")
-        saveScreen("Home profile photo in tender logo")
+        XCTAssertTrue(app.tabBars.buttons["Settings"].exists)
+        saveScreen("Profile photo on the Settings tab")
         app.terminate(); app.launchArguments = ["--ui-testing", "--preserve-test-ledger", "--profile-photo-test"]; app.launch()
-        openProfilePhotoFromHome(); tap(app.buttons["profile-adjust-photo"])
+        openProfilePhoto(); tap(app.buttons["profile-adjust-photo"])
         XCTAssertEqual(app.staticTexts["profile-zoom-value"].label, "125% zoom")
         tap(app.buttons["profile-reset-crop"])
         XCTAssertEqual(app.staticTexts["profile-zoom-value"].label, "100% zoom")
@@ -499,7 +741,7 @@ final class TenderUITests: XCTestCase {
         expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: app.buttons["profile-adjust-photo"])
         waitForExpectations(timeout: 5)
         app.tabBars.buttons["Home"].tap()
-        XCTAssertEqual(app.buttons["profile-photo-button"].value as? String, "Default logo")
+        saveScreen("Settings tab after removing the profile photo")
     }
     func testCardArtworkSelectionPersistsAndStandardDisplayRemainsAvailable() {
         app.terminate(); app.launchArguments = ["--ui-testing", "--bank-import-test", "--card-artwork-test"]; app.launch()
@@ -674,13 +916,15 @@ final class TenderUITests: XCTestCase {
     }
     func testPersonalizedCashNoteRevealsAndUpdatesCashBalance() {
         app.terminate(); app.launchArguments = ["--ui-testing", "--profile-photo-test"]; app.launch()
-        openProfilePhotoFromHome()
+        openProfilePhoto()
         tap(app.buttons["profile-test-photo"])
         tap(app.buttons["profile-save-crop"])
         app.tabBars.buttons["Home"].tap()
         accounts()
+        tap(app.buttons["add-cash"])
         let cash = app.textFields["cash-on-hand"]
-        tap(cash); cash.typeText("42.50")
+        XCTAssertTrue(cash.waitForExistence(timeout: 5))
+        cash.typeText("42.50")
         tap(app.buttons["save-cash"])
         app.tabBars.buttons["Home"].tap()
         tap(app.buttons["wallet-reveal"])
@@ -691,7 +935,9 @@ final class TenderUITests: XCTestCase {
         tap(app.buttons["wallet-reveal"])
         XCTAssertTrue(app.buttons["wallet-reveal"].label.contains("Reveal"))
         accounts()
-        tap(cash); cash.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 5) + "60.00")
+        tap(app.buttons["cash-balance-Cash"])
+        XCTAssertTrue(cash.waitForExistence(timeout: 5))
+        cash.typeText("60.00")
         tap(app.buttons["save-cash"])
         app.tabBars.buttons["Home"].tap()
         tap(app.buttons["wallet-reveal"])
@@ -717,19 +963,21 @@ final class TenderUITests: XCTestCase {
         XCTAssertEqual(amount.value as? String, "75", "A prefilled amount should be selected for replacement.")
         tap(app.buttons["save-manual-account"])
     }
-    func testHomeProfileOpensSettingsProfileAndCanGoBackToSettings() {
-        tap(app.buttons["profile-photo-button"])
-        XCTAssertTrue(app.navigationBars["Profile"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.tabBars.buttons["Settings"].isSelected)
-        XCTAssertTrue(app.buttons["change-profile-photo"].exists)
-        app.navigationBars.buttons.firstMatch.tap()
-        XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 5))
-        saveScreen("Home avatar route leads through the Settings tab")
+    func testHomeHeaderUsesAssistantOrb() {
+        let orb = app.buttons["open-voice"]
+        XCTAssertTrue(orb.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["profile-photo-button"].exists)
+        XCTAssertTrue(app.staticTexts["Accounts"].exists)
+        XCTAssertGreaterThanOrEqual(orb.frame.width, 96)
+        XCTAssertEqual(orb.frame.width, orb.frame.height, accuracy: 1)
+        saveScreen("Home header with Nova orb")
+        tap(orb)
+        XCTAssertTrue(app.navigationBars["Nova"].waitForExistence(timeout: 5))
     }
     func testCameraDeniedIsHandledOnlyWhenCameraIsUsed() {
         app.terminate(); app.launchArguments = ["--ui-testing", "--camera-denied-test"]; app.launch()
         XCTAssertFalse(app.buttons["camera-open-settings"].exists)
-        tap(app.buttons["open-shopping"])
+        openShoppingFromQuickAccess()
         tap(app.buttons["shopping-scan-label"])
         XCTAssertTrue(app.buttons["camera-open-settings"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.staticTexts["Camera access needed"].exists)
@@ -768,7 +1016,7 @@ final class TenderUITests: XCTestCase {
         app.terminate()
         app.launchArguments = ["--ui-testing"]
         app.launch()
-        tap(app.buttons["open-shopping"])
+        openShoppingFromQuickAccess()
         XCTAssertTrue(app.buttons["shopping-scan-label"].exists)
         XCTAssertFalse(app.buttons["shopping-add-cart"].isEnabled)
         XCTAssertTrue(app.pickerWheels.firstMatch.exists)
@@ -800,7 +1048,7 @@ final class TenderUITests: XCTestCase {
         XCTAssertTrue(donut.staticTexts["$5.00"].exists)
     }
     func testShoppingModeNameOnlyCart() {
-        tap(app.buttons["open-shopping"])
+        openShoppingFromQuickAccess()
         enter("Item or purchase name", "Ice cream")
         tap(app.buttons["shopping-add-cart"])
         XCTAssertTrue(app.staticTexts["shopping-cart-confirmation"].waitForExistence(timeout: 5))
@@ -813,9 +1061,67 @@ final class TenderUITests: XCTestCase {
         app.tabBars.buttons["Groceries"].tap()
         XCTAssertTrue(app.staticTexts["Ice cream"].waitForExistence(timeout: 5))
     }
+    func testGroceryChecklistPersistsAndKeepsItemDetailsAccessible() {
+        openShoppingFromQuickAccess()
+        enter("Item or purchase name", "Rice")
+        enter("shopping-unit-price", "3.50")
+        tap(app.buttons["shopping-add-cart"])
+        XCTAssertTrue(app.staticTexts["shopping-cart-confirmation"].waitForExistence(timeout: 5))
+        tap(app.buttons["Done"])
+
+        app.tabBars.buttons["Groceries"].tap()
+        let check = app.buttons["Check off Rice"]
+        let uncheck = app.buttons["Uncheck Rice"]
+        tap(check)
+        XCTAssertTrue(uncheck.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.navigationBars["Rice"].exists)
+
+        restart()
+        app.tabBars.buttons["Groceries"].tap()
+        XCTAssertTrue(uncheck.waitForExistence(timeout: 5))
+        tap(app.buttons.containing(.staticText, identifier: "Rice").firstMatch)
+        XCTAssertTrue(app.navigationBars["Rice"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Record Purchase"].exists)
+        tap(app.navigationBars.buttons["Done"])
+        tap(uncheck)
+        XCTAssertTrue(check.waitForExistence(timeout: 5))
+    }
+    func testPeriodSwipesMoveInCalendarOrderWithoutOpeningGroceryRows() {
+        openShoppingFromQuickAccess()
+        enter("Item or purchase name", "Swipe test rice")
+        enter("shopping-unit-price", "3.50")
+        tap(app.buttons["shopping-add-cart"])
+        tap(app.buttons["Done"])
+
+        app.tabBars.buttons["Groceries"].tap()
+        let item = app.staticTexts["Swipe test rice"]
+        XCTAssertTrue(item.waitForExistence(timeout: 5))
+        let y = (item.frame.midY - app.frame.minY) / app.frame.height
+        let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: y))
+        let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: y))
+        start.press(forDuration: 0.05, thenDragTo: end)
+        XCTAssertTrue(app.buttons["Yesterday"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.navigationBars["Swipe test rice"].exists)
+        end.press(forDuration: 0.05, thenDragTo: start)
+        XCTAssertTrue(app.buttons["Today"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Check off Swipe test rice"].exists)
+
+        app.tabBars.buttons["Budgets"].tap()
+        let monthMenu = app.buttons["budget-month-menu"]
+        app.scrollViews.firstMatch.swipeLeft()
+        XCTAssertEqual(monthMenu.label, "Next month")
+        app.scrollViews.firstMatch.swipeRight()
+        XCTAssertEqual(monthMenu.label, "This month")
+
+        app.tabBars.buttons["Activity"].tap()
+        app.scrollViews.firstMatch.swipeRight()
+        XCTAssertTrue(app.buttons["Last month"].waitForExistence(timeout: 5))
+        app.scrollViews.firstMatch.swipeLeft()
+        XCTAssertTrue(app.buttons["This month"].waitForExistence(timeout: 5))
+    }
     func testShoppingModeQuantityFlowsIntoPurchaseAndLinksCart() {
         accounts(); addAccount("Checking", "100.00")
-        app.tabBars.buttons["Home"].tap(); tap(app.buttons["open-shopping"])
+        app.tabBars.buttons["Home"].tap(); openShoppingFromQuickAccess()
         enter("Item or purchase name", "Donut")
         enter("shopping-unit-price", "2.50")
         app.pickerWheels.firstMatch.adjust(toPickerWheelValue: "2")

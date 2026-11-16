@@ -44,6 +44,7 @@ struct ProfileSettingsView: View {
                     .accessibilityIdentifier("edit-profile-name")
             }
         }.paperForm().navigationTitle("Profile").navigationBarTitleDisplayMode(.inline)
+            .pullToRefresh(.settings)
             .task { await auth.loadProfileIfNeeded() }
     }
 }
@@ -73,15 +74,13 @@ private struct ProfileNameView: View {
 struct ProfileAvatar: View {
     @Environment(LedgerStore.self) private var store
     var size: CGFloat = 30
-    var outline: Color? = nil
     @State private var image: UIImage?
     var body: some View {
         Group {
             if let image {
                 Image(uiImage: image).resizable().scaledToFill().frame(width: size, height: size)
                     .mask { Image(systemName: "seal.fill").resizable().scaledToFit() }
-                    .overlay { Image(systemName: "seal").resizable().scaledToFit().foregroundStyle(outline ?? Ink.green) }
-            } else { Image(systemName: "seal").resizable().scaledToFit().foregroundStyle(outline ?? Ink.green).frame(width: size, height: size) }
+            } else { Image(systemName: "seal").resizable().scaledToFit().foregroundStyle(Ink.green).frame(width: size, height: size) }
         }.frame(width: size, height: size).accessibilityHidden(true)
             .task(id: store.ledger.profilePhoto?.croppedImage) {
                 image = store.ledger.profilePhoto.flatMap { UIImage(contentsOfFile: store.attachmentURL($0.croppedImage).path) }
@@ -236,7 +235,7 @@ private struct ProfilePhotoCropEditor: View {
                 }.buttonStyle(.bordered)
                 Text("Only the area inside the logo will be visible.").font(.footnote).foregroundStyle(.secondary)
             }.padding(24).frame(maxWidth: 500).frame(maxWidth: .infinity)
-        }.scrollIndicators(.hidden).background(Ink.paper).navigationTitle("Adjust photo").navigationBarTitleDisplayMode(.inline)
+        }.scrollIndicators(.hidden).background(Ink.paper.ignoresSafeArea()).paperNavigationRule().navigationTitle("Adjust photo")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) { Button("Save") {

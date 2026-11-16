@@ -10,6 +10,7 @@ public struct BankAccountDetails: Codable, Equatable, Sendable {
     public var officialName: String? = nil
     public var accountType: String? = nil
     public var accountSubtype: String? = nil
+    public var institutionPrimaryColor: String? = nil
 }
 public struct BankSyncRecord: Codable, Equatable, Sendable {
     public var balancesCheckedAt: Date?
@@ -33,7 +34,6 @@ extension Ledger {
         for snapshot in snapshots {
             guard snapshot.currency == "USD", let amount = snapshot.availableCents else { result.unavailable += 1; continue }
             let key = environment + ":" + snapshot.id
-            let details = snapshot.details
             if let i = accounts.firstIndex(where: { $0.bankAccountKey == key }) {
                 if (archivedCards ?? []).contains(where: { $0.id == accounts[i].id }) { continue }
                 guard accounts[i].isCash != true else { throw LedgerError.invalidBackup }
@@ -45,13 +45,13 @@ extension Ledger {
                 accounts[i].snapshotAt = snapshot.retrievedAt
                 accounts[i].updated = snapshot.retrievedAt
                 accounts[i].source = "Plaid"
-                accounts[i].bankDetails = details
+                accounts[i].bankDetails = snapshot.details(preservingColorFrom: accounts[i].bankDetails)
                 accounts[i].needsReconnection = false
                 result.updated += 1
             } else {
                 accounts.append(Account(name: snapshot.displayName, available: amount, updated: snapshot.retrievedAt,
                     source: "Plaid", snapshotAt: snapshot.retrievedAt, balanceRevision: UUID(), bankAccountKey: key,
-                    bankDetails: details))
+                    bankDetails: snapshot.details))
                 result.added += 1
             }
         }

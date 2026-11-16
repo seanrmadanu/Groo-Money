@@ -39,8 +39,8 @@
 	<key>UILaunchScreen</key>
 	<dict/>
 	<key>NSSpeechRecognitionUsageDescription</key>
-	<string>Turn your spoken shopping plan into an item, store and reminder time for review.</string>
+	<string>Transcribe Tender commands, shopping items, and subscription details.</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>Listen while you dictate a shopping plan.</string>
+	<string>Listen for a request when you wake Nova or dictate in Tender.</string>
 </dict>
 </plist>

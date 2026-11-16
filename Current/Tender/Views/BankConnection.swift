@@ -88,8 +88,10 @@ struct BankConnectionView: View {
     }
     @MainActor private func verifyAndWait() async {
         guard !checking, let session = hosted, let client = store.bankClient else { return }
+        let trace = TenderTrace.begin(.bankLink)
+        var outcome = TenderTraceOutcome.failed
         checking = true
-        defer { checking = false }
+        defer { checking = false; trace.end(Task.isCancelled ? .cancelled : outcome) }
         do {
             for _ in 0..<20 {
                 try Task.checkCancellation()
@@ -97,9 +99,11 @@ struct BankConnectionView: View {
                 try Task.checkCancellation()
                 switch result.status {
                 case "connected":
+                    outcome = .success
                     hosted = nil; connected = true; store.resumeBankAccess(); store.markBankImportPending(false)
                     await importAccounts(); return
                 case "expired", "failed", "cancelled":
+                    if result.status == "cancelled" { outcome = .cancelled }
                     hosted = nil; store.markBankImportPending(false)
                     message = result.status == "expired" ? "This bank login expired. Please try again." : "Bank login wasn’t completed. Your saved accounts are unchanged. Please try again."
                     return
