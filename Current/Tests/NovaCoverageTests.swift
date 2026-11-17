@@ -91,11 +91,16 @@ extension NovaCoverageTests {
         XCTAssertNil(NovaQuery.followUp("what about February", previous: "spending at Costco this month"))
     }
     func testModelValidationRejectsDroppedOrInventedConstraints() {
+        XCTAssertNil(NovaModelRequest(kind: "spending").canonical(source: "Please tell me all spending"))
+        XCTAssertNil(NovaModelRequest(kind: "spending").canonical(source: "Tell me spending on Expenses"))
+        XCTAssertNil(NovaModelRequest(kind: "accounts").canonical(source: "What is my available balance in Cash"))
         XCTAssertNil(NovaModelRequest(kind: "spending", period: "this month").canonical(source: "Tell me spending at Costco this month"))
         XCTAssertNil(NovaModelRequest(kind: "spending", period: "this month", merchant: "Costco").canonical(source: "Tell me spending at Target this month"))
         XCTAssertNil(NovaModelRequest(kind: "spending", period: "this month", merchant: "Costco").canonical(source: "Tell me spending at Costco over $20 this month"))
         XCTAssertEqual(NovaModelRequest(kind: "spending", period: "this month", merchant: "Costco", account: "Cash").canonical(source: "Tell me my spending at Costco from Cash this month"), "spending at Costco from Cash this month")
         XCTAssertNil(NovaModelRequest(kind: "command", command: "Set Cash balance to 100").canonical(source: "What is my cash balance"))
-        XCTAssertEqual(NovaModelRequest(kind: "command", command: "Set Cash balance to 100").canonical(source: "Please update Cash balance to $100"), "Set Cash balance to 100")
+        XCTAssertNil(NovaModelRequest(kind: "command", command: "Set Cash balance to 900").canonical(source: "Please update Cash balance to $100"))
+        XCTAssertNil(NovaModelRequest(kind: "spending", account: "Cash on Groceries").canonical(source: "Tell me spending from Cash on Groceries"))
+        XCTAssertNil(NovaModelRequest(kind: "spending", merchant: "Cash").canonical(source: "Tell me what I spent from Cash"))
     }
 }

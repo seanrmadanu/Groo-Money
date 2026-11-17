@@ -42,6 +42,7 @@ struct NovaSpendingRequest {
         }
         if let account {
             let match = try VoiceCommand.match(account, in: ledger.accounts, named: \.name)
+            guard match.isArchived != true else { throw VoiceCommandError.missing("Active account " + account + "; open Archive to inspect archived history") }
             entries = entries.filter { $0.accountID == match.id }
         }
         return entries

@@ -18,12 +18,28 @@ struct NovaModelRequest {
         if kind == "command" {
             guard fields.allSatisfy(\.isEmpty), period == "none",
                   NovaQuery.capture(#"\b(add|record|log|set|change|update|rename|archive|remove|mark|link|track|edit|open|show|enable|disable|turn|cancel|spent)\b"#, source) != nil,
-                  (try? VoiceCommand.parse(command)) != nil else { return nil }
+                  let requested = try? VoiceCommand.parse(source),
+                  let proposed = try? VoiceCommand.parse(command), requested == proposed else { return nil }
             // This is a proposal only. The caller must show the canonical action
             // and use the normal confirmation/native form path, never execute it.
             return command
         }
         guard command.isEmpty else { return nil }
+        // Never serialize an entity containing grammar delimiters into another slot.
+        guard fields.allSatisfy({ $0.range(of: #"\b(at|on|in|from)\b"#, options: [.regularExpression, .caseInsensitive]) == nil }) else { return nil }
+        if kind == "accounts", source.range(of: #"\bin\s+"#, options: .regularExpression) != nil, account.isEmpty { return nil }
+        if kind == "spending" {
+            if source.range(of: #"\bon\s+"#, options: .regularExpression) != nil && category.isEmpty { return nil }
+            if source.range(of: #"\bfrom\s+"#, options: .regularExpression) != nil && account.isEmpty { return nil }
+            if source.range(of: #"\bat\s+"#, options: .regularExpression) != nil && merchant.isEmpty { return nil }
+            for (prefix, value) in [("from", account), ("at", merchant)] where !value.isEmpty {
+                guard source.contains(prefix + " " + NovaQuery.normalized(value)) else { return nil }
+            }
+            if !category.isEmpty {
+                let name = NovaQuery.normalized(category)
+                guard source.contains("on " + name) || source.contains("in " + name) else { return nil }
+            }
+        }
         var remaining = source
         for field in fields where !field.isEmpty {
             let value = NovaQuery.normalized(field)
@@ -36,11 +52,11 @@ struct NovaModelRequest {
             if let range = remaining.range(of: period) { remaining.replaceSubrange(range, with: " ") }
             else if period != "this month" { return nil }
         }
-        let common = "how what is are was were has have had do does did i me my the a an all please tell show give see about of for at on in from total amount much can could would you we our currently now"
+        let common = "how what is are was were has have had do does did i me my the a an please tell show give see about of for at on in from total amount much can could would you we our currently now"
         let vocabulary: String
         switch kind {
         case "spending": vocabulary = "spend spent spending paid purchases outgoings expenses money"
-        case "accounts": vocabulary = "account accounts balance balances available money cash"
+        case "accounts": vocabulary = "account accounts balance balances available money"
         case "budget": vocabulary = "budget budgets monthly allocation allocations remaining left"
         case "groceries": vocabulary = "grocery groceries shopping list items cost estimate"
         case "bills": vocabulary = "bill bills subscriptions subscription recurring due upcoming payments"
