@@ -2,6 +2,7 @@ import XCTest
 @testable import Tender
 
 @MainActor
+
 final class BankClientTests: XCTestCase {
     override func setUpWithError() throws {
         try super.setUpWithError()
