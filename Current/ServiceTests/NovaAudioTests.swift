@@ -42,6 +42,34 @@ final class NovaAudioTests: XCTestCase {
         XCTAssertEqual(speaker.played, ["New request"])
     }
 
+    func testFinalRecognitionStillBlocksPlaybackAndSecondCapture() async {
+        let recognition = Recognition()
+        let speaker = Speaker()
+        let audio = NovaAudio(recognition: recognition, speaker: speaker)
+        recognition.finishing = true
+        recognition.text = "Partial request"
+        XCTAssertTrue(audio.isCapturing)
+        audio.play("Do not interrupt final recognition")
+        await audio.startCapture()
+        XCTAssertFalse(recognition.isStarting)
+        XCTAssertTrue(speaker.played.isEmpty)
+        audio.stop()
+        XCTAssertFalse(audio.isCapturing)
+        XCTAssertEqual(audio.transcript, "Partial request")
+    }
+
+    func testRecognitionErrorRemainsAvailableWithPartialTranscript() {
+        let recognition = Recognition()
+        let audio = NovaAudio(recognition: recognition, speaker: Speaker())
+        recognition.text = "Add two"
+        recognition.message = "Recognition failed"
+        XCTAssertEqual(audio.transcript, "Add two")
+        XCTAssertEqual(audio.message, "Recognition failed")
+        audio.clearTranscript()
+        XCTAssertTrue(audio.transcript.isEmpty)
+        XCTAssertNil(audio.message)
+    }
+
     func testOldUtteranceCannotReleaseNewPlayback() {
         let lease = NovaPlaybackLease()
         let old = NSObject()
@@ -73,7 +101,7 @@ final class NovaAudioTests: XCTestCase {
         }
         func clearTranscript() { text = ""; message = nil }
         func finish() { recording = false }
-        func stop() { cancelled = true; recording = false }
+        func stop() { cancelled = true; recording = false; finishing = false }
     }
 
     private final class Speaker: NovaSpeaking {

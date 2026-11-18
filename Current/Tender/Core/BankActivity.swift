@@ -64,6 +64,11 @@ extension Ledger {
         self = try next.validated()
     }
     public mutating func receiveBankActivity(_ items: [BankActivityItem]) throws {
+        var next = self
+        try next.applyBankActivity(items)
+        self = try next.validated()
+    }
+    private mutating func applyBankActivity(_ items: [BankActivityItem]) throws {
         let deletedCardIDs = Set((archivedCards ?? []).map(\.id))
         let archivedKeys = Set(accounts.filter { deletedCardIDs.contains($0.id) }.compactMap(\.bankAccountKey))
         let items = items.map { BankActivityItem(id: $0.id, checkedAt: $0.checkedAt, transactions: $0.transactions.filter { !archivedKeys.contains($0.accountKey) }) }

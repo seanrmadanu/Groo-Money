@@ -339,6 +339,11 @@ public struct Ledger: Codable, Equatable, Sendable {
         if primaryAccountID == id { primaryAccountID = primaryAccount?.id }
     }
     public mutating func restoreCardAndHistory(_ id: UUID) throws {
+        var next = self
+        try next.restoreCardHistoryUnchecked(id)
+        self = try next.validated()
+    }
+    private mutating func restoreCardHistoryUnchecked(_ id: UUID) throws {
         guard let i = accounts.firstIndex(where: { $0.id == id && $0.isArchived == true }) else { return }
         if let saved = archivedCards?.first(where: { $0.id == id }) {
             let activeExpenseIDs = Set(expenses.map(\.id))
@@ -536,9 +541,17 @@ public struct Ledger: Codable, Equatable, Sendable {
                   cards.allSatisfy({ card in
                       accounts.contains { $0.id == card.id && $0.isArchived == true } &&
                       card.expenses.count <= 100_000 && card.bankItems.flatMap(\.transactions).count <= 100_000 && card.groceries.count <= 10_000 && card.recurring.count <= 1000 &&
-                      card.expenses.allSatisfy { $0.accountID == card.id && $0.amount > 0 && $0.amount <= 99_999_999_999 && safeAttachment($0.attachment) } &&
+                      Set(card.expenses.map(\.id)).count == card.expenses.count &&
+                      Set(card.expenses.compactMap(\.bankTransactionID)).count == card.expenses.compactMap(\.bankTransactionID).count &&
+                      Set(card.groceries.map(\.id)).count == card.groceries.count &&
+                      Set(card.recurring.map(\.id)).count == card.recurring.count &&
+                      card.bankItems.count <= 100 && Set(card.bankItems.map(\.id)).count == card.bankItems.count &&
+                      Set(card.bankItems.flatMap(\.transactions).map(\.id)).count == card.bankItems.flatMap(\.transactions).count &&
+                      card.bankItems.flatMap(\.transactions).allSatisfy { $0.amountCents.magnitude <= 99_999_999_999 && $0.purchaseDate != nil } &&
+                      card.expenses.allSatisfy { $0.accountID == card.id && validArchivedExpense($0) } &&
+                      card.recurring.allSatisfy(validArchivedBill) &&
                       card.details.values.allSatisfy { $0.note.count <= 10_000 && $0.attachments.count <= 20 && $0.attachments.allSatisfy { safeAttachment($0) } } &&
-                      card.groceries.allSatisfy { $0.observations.allSatisfy { safeAttachment($0.photo) } }
+                      card.groceries.allSatisfy(validArchivedGrocery)
                   }) else { throw LedgerError.invalidBackup }
         }
         if let archive = archivedItems {
@@ -548,9 +561,9 @@ public struct Ledger: Codable, Equatable, Sendable {
                   Set(archive.recurring.map(\.id)).count == archive.recurring.count,
                   Set(archive.groceries.map(\.id)).count == archive.groceries.count,
                   archive.envelopes.allSatisfy({ $0.category.limit >= 0 && $0.category.limit <= 99_999_999_999 }),
-                  archive.expenses.allSatisfy({ $0.expense.amount > 0 && $0.expense.amount <= 99_999_999_999 && safeAttachment($0.expense.attachment) && $0.groceryLinks.count <= 10_000 }),
-                  archive.recurring.allSatisfy({ $0.amount >= 0 && $0.amount <= 99_999_999_999 }),
-                  archive.groceries.allSatisfy({ $0.quantity > 0 && $0.quantity <= 999 && $0.observations.count <= 10_000 && $0.observations.allSatisfy { $0.price > 0 && $0.price <= 99_999_999_999 && safeAttachment($0.photo) } }) else { throw LedgerError.invalidBackup }
+                  archive.expenses.allSatisfy({ validArchivedExpense($0.expense) && $0.groceryLinks.count <= 10_000 && $0.groceryLinks.allSatisfy(validArchivedGrocery) }),
+                  archive.recurring.allSatisfy(validArchivedBill),
+                  archive.groceries.allSatisfy(validArchivedGrocery) else { throw LedgerError.invalidBackup }
         }
         guard (subscriptionMailboxes ?? []).count <= 20,
               Set((subscriptionMailboxes ?? []).map(\.id)).count == (subscriptionMailboxes ?? []).count,
@@ -582,6 +595,19 @@ public struct Ledger: Codable, Equatable, Sendable {
               groceries.allSatisfy({ $0.hasValidBankPurchaseLink && $0.quantity > 0 && $0.quantity <= 999 && $0.observations.count <= 10_000 && $0.observations.allSatisfy({ $0.price > 0 && $0.price <= 99_999_999_999 && safeAttachment($0.photo) }) }) else { throw LedgerError.invalidBackup }
         return self
     }
+}
+// Archived records may reference removed categories, but their scalar data must
+// meet the same safety bounds as active records before import or restoration.
+private func validArchivedExpense(_ expense: Expense) -> Bool {
+    expense.amount > 0 && expense.amount <= 99_999_999_999 && safeAttachment(expense.attachment) &&
+        (expense.receipt?.items ?? []).allSatisfy { $0.quantity > 0 && $0.quantity <= 999 && $0.total > 0 && $0.total <= 99_999_999_999 }
+}
+private func validArchivedBill(_ bill: RecurringBill) -> Bool {
+    (bill.amount > 0 || (bill.amount == 0 && bill.renewalAmountUnknown == true && bill.trialEndsAt != nil)) && bill.amount <= 99_999_999_999
+}
+private func validArchivedGrocery(_ item: GroceryItem) -> Bool {
+    item.hasValidBankPurchaseLink && item.quantity > 0 && item.quantity <= 999 && item.observations.count <= 10_000 &&
+        item.observations.allSatisfy { $0.price > 0 && $0.price <= 99_999_999_999 && safeAttachment($0.photo) }
 }
 private func absSafe(_ value: Int64) -> UInt64 { value.magnitude }
 private func safeAttachment(_ name: String?) -> Bool { guard let name else { return true }; return !name.isEmpty && name == (name as NSString).lastPathComponent && !name.contains("..") }
