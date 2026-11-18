@@ -45,6 +45,14 @@ test('OAuth + native approval + MCP save isolate users, enforce scopes, preserve
     const cookie = page.headers.getSetCookie().map(c => c.split(';')[0]).join('; ');
     await call('/v3/authorize/' + input.id, { uid: 'bob', method: 'POST', status: 409 });
     await call('/v3/authorize/' + input.id, { uid: 'alice', method: 'POST' });
+    // A valid approval proof must not authorize a different browser consent.
+    const otherClient = await (await call('/oauth/register', { method: 'POST', body: { client_name: 'Unapproved client', redirect_uris: ['https://other-client.example/callback'], token_endpoint_auth_method: 'none', grant_types: ['authorization_code'], response_types: ['code'] }, status: 201 })).json();
+    const otherQuery = new URLSearchParams(query); otherQuery.set('state', 'other-consent');
+    otherQuery.set('client_id', otherClient.client_id); otherQuery.set('redirect_uri', otherClient.redirect_uris[0]);
+    const otherPage = await call('/authorize?' + otherQuery);
+    const otherInput = JSON.parse(/const args=(.*?);let busy/.exec(await otherPage.text())[1]);
+    const otherCookie = otherPage.headers.getSetCookie().map(c => c.split(';')[0]).join('; ');
+    await call('/oauth/poll', { method: 'POST', body: { ...input, handle: otherInput.handle }, headers: { Origin: base, Cookie: otherCookie }, status: 403 });
     await call('/oauth/poll', { method: 'POST', body: input, headers: { Origin: 'https://evil.example', Cookie: cookie }, status: 403 });
     const completed = await (await call('/oauth/poll', { method: 'POST', body: input, headers: { Origin: base, Cookie: cookie } })).json();
     const redirect = new URL(completed.redirectTo); assert.equal(redirect.searchParams.get('state'), 'test-state');

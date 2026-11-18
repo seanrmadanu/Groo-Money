@@ -102,7 +102,7 @@ export class AssistantAuthorization {
         await this.ctx.storage.put('request', saved); return json({ approved: true });
       }
       if (route === '/poll' || route === '/take') {
-        if (digest(String(data.proof ?? '')) !== saved.proofHash) return json({ error: 'Invalid browser session.' }, 403);
+        if (digest(String(data.proof ?? '')) !== saved.proofHash || digest(String(data.handle ?? '')) !== saved.consentHash) return json({ error: 'Invalid browser session.' }, 403);
         if (!saved.owner) return json({ status: 'pending' }, 202);
         if (saved.used) return json({ error: 'Connection request was already used.' }, 410);
         if (route === '/take') { saved.used = true; await this.ctx.storage.put('request', saved); }
@@ -156,7 +156,7 @@ function makeProvider(base) {
             if (!parsed.scope.includes('ledger.read') || parsed.scope.some(s => !authorizationScopes.includes(s))) return json({ error: 'Choose ledger.read and optionally ledger.write.' }, 400);
             const details = await env.OAUTH_PROVIDER.describeConsent(parsed), consent = await env.OAUTH_PROVIDER.beginConsent(parsed);
             const id = randomBytes(32).toString('hex'), proof = randomBytes(32).toString('hex'), nonce = randomBytes(24).toString('base64');
-            await ticketCall(env, id, 'create', { id, proofHash: digest(proof), details, provider: providerFor(parsed), scope: parsed.scope, expires: Date.now() + 600000 });
+            await ticketCall(env, id, 'create', { id, proofHash: digest(proof), consentHash: digest(consent.handle), details, provider: providerFor(parsed), scope: parsed.scope, expires: Date.now() + 600000 });
             const headers = consent.headers;
             headers.set('Content-Type', 'text/html; charset=utf-8'); headers.set('Referrer-Policy', 'no-referrer'); headers.set('Cache-Control', 'no-store');
             headers.set('Content-Security-Policy', `default-src 'none'; style-src 'nonce-${nonce}'; script-src 'nonce-${nonce}'; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'`);
@@ -167,12 +167,12 @@ function makeProvider(base) {
           if (request.headers.get('Origin') !== base) return json({ error: 'Open the original sign-in page.' }, 403);
           const input = await body(request, 16000);
           if (!ticketPattern.test(input.id ?? '')) return json({ error: 'Invalid connection code.' }, 400);
-          const pending = await ticketCall(env, input.id, 'poll', { proof: input.proof });
+          const pending = await ticketCall(env, input.id, 'poll', { proof: input.proof, handle: input.handle });
           if (pending.status !== 200) return pending;
           const value = await pending.json();
           try {
             const consent = await env.OAUTH_PROVIDER.approveConsent(request, input.handle, { scope: value.scope });
-            const taken = await ticketCall(env, input.id, 'take', { proof: input.proof });
+            const taken = await ticketCall(env, input.id, 'take', { proof: input.proof, handle: input.handle });
             if (!taken.ok) return taken;
             const { redirectTo } = await env.OAUTH_PROVIDER.completeAuthorization({ request: consent.request, userId: value.owner, scope: value.scope, metadata: { provider: value.provider, epoch: value.epoch, connectionID: value.connectionID }, props: { owner: value.owner, epoch: value.epoch, provider: value.provider, connectionID: value.connectionID } });
             consent.headers.set('Content-Type', 'application/json'); consent.headers.set('Cache-Control', 'no-store');

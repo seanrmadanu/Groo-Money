@@ -48,6 +48,14 @@ export async function createBridge(config, storage, request = fetch) {
   const institutionColors = new Map(Object.entries(state.institutionColors ?? {}));
   const pendingInstitutionColors = new Map();
   let busy = false;
+  // Share attempt budgets across automatic and explicit refresh routes. Keep
+  // legacy timestamps in the calculation so an upgrade cannot reset a budget.
+  function remainingCooldown(item, kind, now = Date.now()) {
+    const previous = kind === 'balance'
+      ? Math.max(item.lastBalanceAttempt ?? 0, item.lastAutomaticAttempt ?? 0, state.lastRefresh ?? 0)
+      : Math.max(item.lastActivityAttempt ?? 0, item.lastAutomaticAttempt ?? 0, state.lastTransactionCheck ?? 0);
+    return Math.max(0, 60000 - (now - previous));
+  }
   async function persist(next) {
     next = { ...next, environment: config.env };
     if (institutionColors.size) next.institutionColors = Object.fromEntries(institutionColors);
@@ -99,7 +107,7 @@ export async function createBridge(config, storage, request = fetch) {
       ...(institutionPrimaryColor ? { institutionPrimaryColor } : {}) }));
   }
   return async req => {
-    const send = (status, value) => Response.json(value, { status, headers: { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' } });
+    const send = (status, value, headers = {}) => Response.json(value, { status, headers: { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', ...headers } });
     const route = new URL(req.url).pathname;
     if (req.method === 'GET' && route === '/health') return send(200, { service: 'Tender Bank Bridge', environment: config.env });
     if (req.method === 'GET' && route === '/.well-known/apple-app-site-association') {
@@ -239,21 +247,25 @@ export async function createBridge(config, storage, request = fetch) {
       }
       if (req.method === 'POST' && route === '/v1/sync') {
         const now = Date.now();
-        const due = new Set(state.items.filter(i => now - (i.lastAutomaticAttempt ?? 0) >= 60000).map(i => i.id));
-        if (due.size) {
+        const balanceDue = new Set(state.items.filter(i => !remainingCooldown(i, 'balance', now)).map(i => i.id));
+        const activityDue = new Set(state.items.filter(i => !remainingCooldown(i, 'activity', now)).map(i => i.id));
+        if (balanceDue.size || activityDue.size) {
           // Persist the throttle before provider calls. Failed/repeated requests
           // cannot cause an unbounded live-balance loop across Worker restarts.
-          await persist({ ...state, items: state.items.map(i => due.has(i.id) ? { ...i, lastAutomaticAttempt: now } : i) });
+          await persist({ ...state, items: state.items.map(i => ({ ...i,
+            ...(balanceDue.has(i.id) ? { lastBalanceAttempt: now } : {}),
+            ...(activityDue.has(i.id) ? { lastActivityAttempt: now } : {}),
+          })) });
           const updated = await Promise.all(state.items.map(async item => {
-            if (!due.has(item.id)) return item;
+            if (!balanceDue.has(item.id) && !activityDue.has(item.id)) return item;
             let next = { ...item };
-            try {
+            if (activityDue.has(item.id)) try {
               next = await syncItem(next, config.env, plaid);
               next.activityIssue = null;
             } catch (error) {
               next.activityIssue = { itemID: item.id, name: item.name || 'Your bank', requiresReauthentication: error.providerCode === 'ITEM_LOGIN_REQUIRED', message: 'Bank activity could not update. Saved activity may be outdated.' };
             }
-            try {
+            if (balanceDue.has(item.id)) try {
               const result = await plaid('/accounts/balance/get', { access_token: item.token });
               if (!Array.isArray(result.accounts)) throw new Error('Invalid bank accounts response');
               const checkedAt = new Date().toISOString();
@@ -277,7 +289,14 @@ export async function createBridge(config, storage, request = fetch) {
       }
       if ((req.method === 'GET' && route === '/v1/accounts') || (req.method === 'POST' && route === '/v1/balances/refresh')) {
         const fresh = req.method === 'POST';
-        if (fresh && Date.now() - (state.lastRefresh ?? 0) < 60000) return send(429, { error: 'Wait one minute before refreshing balances again.' });
+        if (fresh) {
+          const now = Date.now();
+          const remaining = Math.max(0, ...state.items.map(i => remainingCooldown(i, 'balance', now)),
+            60000 - (now - (state.lastRefresh ?? 0)));
+          if (remaining > 0) return send(429, { error: 'Wait one minute before refreshing balances again.' }, { 'Retry-After': String(Math.ceil(remaining / 1000)) });
+          // Reserve durably before network work, including failed provider calls.
+          await persist({ ...state, lastRefresh: now, items: state.items.map(i => ({ ...i, lastBalanceAttempt: now })) });
+        }
         const accounts = []; const errors = [];
         // Independent banks run concurrently so one slow login cannot exhaust the
         // phone's timeout before the other accounts have even been requested.
@@ -294,15 +313,18 @@ export async function createBridge(config, storage, request = fetch) {
           if (result.accounts) accounts.push(...result.accounts);
           if (result.error) errors.push(result.error);
         }
-        if (fresh) await persist({ ...state, lastRefresh: Date.now() });
+        if (fresh) await persist({ ...state });
         return send(200, { accounts, errors, cached: !fresh, environment: config.env });
       }
       if ((req.method === 'GET' && route === '/v1/transactions') || (req.method === 'POST' && route === '/v1/transactions/sync')) {
         const errors = [];
-        if (req.method === 'POST' && Date.now() - (state.lastTransactionCheck ?? 0) >= 60000) {
+        const now = Date.now();
+        const due = new Set(state.items.filter(i => !remainingCooldown(i, 'activity', now)).map(i => i.id));
+        if (req.method === 'POST' && due.size) {
           // Persist throttle before calling Plaid; failures must not cause a hot retry loop.
-          await persist({ ...state, lastTransactionCheck: Date.now() });
+          await persist({ ...state, items: state.items.map(i => due.has(i.id) ? { ...i, lastActivityAttempt: now } : i) });
           const items = await Promise.all(state.items.map(async item => {
+            if (!due.has(item.id)) return item;
             try { return await syncItem(item, config.env, plaid); }
             catch (error) {
               errors.push({ itemID: item.id, message: error.providerCode === 'ITEM_LOGIN_REQUIRED'
