@@ -13,7 +13,9 @@ struct GroceryView: View {
     @State private var selectedDate = Date()
     @State private var adding = false
     @State private var importingReceipt = false
-    private var items: [GroceryItem] {
+    @State private var quickName = ""
+    private var items: [GroceryItem] { items(on: selectedDate) }
+    private func items(on selectedDate: Date) -> [GroceryItem] {
         let calendar = Calendar.current
         return store.ledger.groceries.filter { item in
             calendar.isDate(item.purchasedAt ?? item.plannedAt ?? Date(), inSameDayAs: selectedDate) ||
@@ -40,8 +42,21 @@ struct GroceryView: View {
                     PaperPeriodArrow(symbol: "chevron.forward", label: "Next day") { changeDay(1) }
                 }
             }
-            PaperCard {
+            dayStrip
+            HStack {
+                TextField("Quick add, e.g. Bread", text: $quickName)
+                    .submitLabel(.done).onSubmit(quickAdd)
+                Button(action: quickAdd) {
+                    Image(systemName: "plus.circle.fill").font(.title2).frame(width: 44, height: 44)
+                }.disabled(quickName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .accessibilityLabel("Add item")
+            }.padding(.leading, 15).padding(4).background(Ink.card, in: Capsule())
+                .overlay { Capsule().stroke(Ink.rule).allowsHitTesting(false) }
+            PaperCard(spacing: 9) {
                 AmountRow(label: "Planned total", amount: estimate)
+                let done = groceries.filter { $0.checked || $0.purchasedAt != nil }.count
+                Text("\(done) of \(groceries.count) checked off").font(.subheadline).foregroundStyle(Ink.muted)
+                ProgressView(value: Double(done), total: Double(max(1, groceries.count))).tint(.green)
                 Button("Upload receipt", systemImage: "receipt") { importingReceipt = true }
                     .disabled(Calendar.current.startOfDay(for: selectedDate) > Date())
             }
@@ -53,7 +68,12 @@ struct GroceryView: View {
                 }
                 Text("Open an item to link a posted bank purchase or record a purchase manually.").font(.footnote).foregroundStyle(Ink.muted)
             }
-        }.paperTitle("Groceries").bottomAdd("Add item") { adding = true }
+        }.paperTitle("Groceries")
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Add grocery item", systemImage: "plus") { adding = true }
+                }
+            }
             .pullToRefresh(.planning)
             .paperPeriodSwipe(changeDay)
             .sheet(isPresented: $importingReceipt) {
@@ -62,6 +82,32 @@ struct GroceryView: View {
             .sheet(item: $item) { grocery in NavigationStack { GroceryDetail(itemID: grocery.id) } }
             .sheet(isPresented: $adding) { NavigationStack { GroceryForm(initialDate: selectedDate, onSaved: { selectedDate = $0 }) } }
     }
+    private func quickAdd() {
+        let name = quickName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else { return }
+        let grocery = GroceryItem(name: name, plannedAt: selectedDate)
+        if store.update({ $0.groceries.append(grocery) }) { quickName = "" }
+    }
+
+    private var dayStrip: some View {
+        HStack(spacing: 2) {
+            ForEach(-3...3, id: \.self) { offset in
+                let date = Calendar.current.date(byAdding: .day, value: offset, to: selectedDate) ?? selectedDate
+                let count = items(on: date).count
+                Button { selectedDate = date } label: {
+                    VStack(spacing: 5) {
+                        Text(date, format: .dateTime.weekday(.short)).font(.caption2.bold())
+                        Text(date, format: .dateTime.day()).font(.headline)
+                        Circle().fill(Ink.green).frame(width: 5, height: 5).opacity(count > 0 ? 1 : 0)
+                    }.frame(maxWidth: .infinity).padding(.vertical, 9)
+                        .background(offset == 0 ? Ink.accent.opacity(0.3) : .clear, in: Capsule())
+                        .contentShape(Rectangle())
+                }.buttonStyle(.plain).accessibilityValue("\(count) items")
+                    .accessibilityAddTraits(offset == 0 ? .isSelected : [])
+            }
+        }.padding(4).background(Ink.card, in: RoundedRectangle(cornerRadius: 20))
+    }
+
     private func groceryRow(_ grocery: GroceryItem) -> some View {
         let purchased = grocery.purchasedAt != nil
         let symbol = purchased ? "checkmark.seal" : (grocery.checked ? "checkmark" : "basket")
