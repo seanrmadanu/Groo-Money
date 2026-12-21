@@ -67,6 +67,18 @@ enum VoiceCommand: Equatable {
         guard input.count <= 1000 else { throw VoiceCommandError.invalidValue }
         let text = input.split(whereSeparator: \.isWhitespace).joined(separator: " ")
             .trimmingCharacters(in: CharacterSet(charactersIn: " .!?"))
+        let nativeWorkflows: [String: VoiceDestination] = [
+            "scan a receipt": .purchase, "scan receipt": .purchase, "attach a receipt": .purchase,
+            "match a bank purchase": .transactions, "match bank purchases": .transactions,
+            "categorize transactions": .transactions, "review subscription suggestions": .subscriptions,
+            "review subscription emails": .subscriptionEmails, "record a subscription payment": .subscriptions,
+            "plan my groceries": .groceries, "record grocery prices": .groceries,
+            "mark groceries purchased": .groceries, "restore archived items": .archive,
+            "export my data": .backup, "export a backup": .backup, "restore a backup": .backup,
+            "manage my privacy": .privacy, "delete my account": .privacy,
+            "manage reminders": .reminders, "connect a bank": .accounts
+        ]
+        if let destination = nativeWorkflows[key(text)] { return .open(destination) }
         if let parts = capture(#"^(?:open|show|go to) (.+)$"#, text), let destination = VoiceDestination.named(parts[0]) {
             return .open(destination)
         }

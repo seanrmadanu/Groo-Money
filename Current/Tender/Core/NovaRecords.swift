@@ -70,16 +70,19 @@ extension NovaQuery {
             guard !expenses.isEmpty else { return "There are no saved receipts \(period.name)." }
             return "\(expenses.count) saved receipts \(period.name):\n" + expenses.prefix(10).map { "\($0.merchant) · \(Money.format($0.amount)) · \($0.date.formatted(date: .abbreviated, time: .omitted))\($0.bankPaymentPending == true ? " · pending" : "")" }.joined(separator: "\n") + "\nOpen Activity to view the original receipt or edit its details."
         }
+        let isList = ["recent purchases", "my purchases", "purchases"].contains(body)
+        let searchGroups = capture(#"^(?:find|search) purchases (at|for|with note) (.+)$"#, body)
+        guard isList || searchGroups != nil else { return nil }
         var entries = ledger.spendingEntries(in: period.interval).filter { $0.date <= now }
         if !["recent purchases", "my purchases", "purchases"].contains(body) {
-            guard let groups = capture(#"^(?:find|search) purchases (at|for|with note) (.+)$"#, body) else { return nil }
+            guard let groups = searchGroups else { return nil }
             let target = groups[1]
             if groups[0] == "at" { entries = entries.filter { normalized($0.merchant) == target } }
             else {
                 let expenseIDs = Set(ledger.expenses.filter { expense in
                     normalized(expense.note).contains(target) || (groups[0] == "for" && (normalized(expense.merchant).contains(target) || (expense.receipt?.items ?? []).contains { normalized($0.name).contains(target) }))
                 }.map(\.id))
-                entries = entries.filter { $0.expenseID.map { expenseIDs.contains($0) } ?? false }
+                entries = entries.filter { entry in (entry.expenseID.map { expenseIDs.contains($0) } ?? false) || (groups[0] == "for" && normalized(entry.merchant).contains(target)) }
             }
         }
         guard !entries.isEmpty else { return "No matching posted purchases \(period.name). Pending purchases are excluded." }
