@@ -119,7 +119,7 @@ extension LedgerStore {
             guard !bankMaintenance else { outcome = .skipped; return }
             shouldRetry = cloudState.enabled && isTransientCloudError(error)
             if shouldRetry {
-                cloudMessage = "Cloud sync delayed. Your edits are saved on this iPhone. Tender will retry automatically."
+                cloudMessage = "Cloud sync delayed. Your edits are saved on this iPhone. Money App will retry automatically."
             } else {
                 cloudMessage = "Cloud sync paused: \(error.localizedDescription) Your edits are saved on this iPhone."
             }

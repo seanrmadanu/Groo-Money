@@ -60,7 +60,7 @@ private struct ProfileNameView: View {
             Section {
                 TextField("Your name", text: $name).textContentType(.name).textInputAutocapitalization(.words)
                     .submitLabel(.done).accessibilityIdentifier("profile-name-field")
-            } footer: { Text("The name shown on your Tender profile.") }
+            } footer: { Text("The name shown on your Money App profile.") }
         }.paperForm().navigationTitle("Edit name").navigationBarTitleDisplayMode(.inline)
             .onAppear { name = store.ledger.profileName ?? auth.profile?.displayName ?? "" }
             .toolbar { ToolbarItem(placement: .confirmationAction) {

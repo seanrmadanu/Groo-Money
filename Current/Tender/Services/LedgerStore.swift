@@ -250,7 +250,7 @@ final class LedgerStore {
             outcome = .success
         } catch {
             for file in stagedFiles { try? FileManager.default.removeItem(at: file) }
-            self.error = "This isn’t a supported Tender backup, or it couldn’t be saved. Your current ledger is unchanged."
+            self.error = "This isn’t a supported Money App backup, or it couldn’t be saved. Your current ledger is unchanged."
         }
     }
     func completeBackup() throws -> Data {
@@ -488,7 +488,7 @@ final class LedgerStore {
         #endif
         do {
             let granted = try await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge])
-            if !granted { error = "Notifications are off. Enable Tender in iPhone Settings → Notifications." }
+            if !granted { error = "Notifications are off. Enable Money App in iPhone Settings → Notifications." }
             return granted
         } catch { self.error = "Notification permission couldn’t be requested."; return false }
     }
@@ -500,7 +500,7 @@ final class LedgerStore {
         let heading = days == nil ? "Monthly summary" : "Last 7 days"
         let plan = ledger.budgetPlan(at: now)
         let spending = SpendingSummary(entries: ledger.spendingEntries(in: interval))
-        var lines = ["Tender — \(heading)", "\(interval.start.formatted(date: .abbreviated, time: .omitted)) – \(now.formatted(date: .abbreviated, time: .omitted))", ledger.isDemo ? "SAMPLE DATA" : "USD · Personal ledger", "", "Spent: \(Money.format(spending.total))", "Available balance: \(Money.format(ledger.available)) (recorded bank/manual snapshots, adjusted for recorded expenses)", "Monthly budget: \(Money.format(plan.total))", "Upcoming 30-day bills: \(Money.format(ledger.upcomingReserve()))", ""]
+        var lines = ["Money App — \(heading)", "\(interval.start.formatted(date: .abbreviated, time: .omitted)) – \(now.formatted(date: .abbreviated, time: .omitted))", ledger.isDemo ? "SAMPLE DATA" : "USD · Personal ledger", "", "Spent: \(Money.format(spending.total))", "Available balance: \(Money.format(ledger.available)) (recorded bank/manual snapshots, adjusted for recorded expenses)", "Monthly budget: \(Money.format(plan.total))", "Upcoming 30-day bills: \(Money.format(ledger.upcomingReserve()))", ""]
         for c in ledger.categories { lines.append("\(c.name): \(Money.format(spending.categories[c.id] ?? 0)) spent; monthly allocation \(Money.format(plan.allocation(for: c.id)))") }
         lines.append("Fixed expense payments: \(Money.format(spending.fixed))")
         lines.append("Needs an envelope: \(Money.format(spending.unassigned))")

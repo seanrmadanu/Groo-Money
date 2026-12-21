@@ -169,7 +169,7 @@ final class LedgerStorePersistenceTests: XCTestCase {
         store.restore(Data("invalid backup".utf8))
         XCTAssertEqual(store.ledger, before); XCTAssertEqual(try savedBytes(store), bytes)
         XCTAssertEqual(try attachmentNames(store), files)
-        XCTAssertEqual(store.error, "This isn’t a supported Tender backup, or it couldn’t be saved. Your current ledger is unchanged.")
+        XCTAssertEqual(store.error, "This isn’t a supported Money App backup, or it couldn’t be saved. Your current ledger is unchanged.")
     }
 
     func testFailedRestoreRemovesNewlyStagedAttachments() async throws {

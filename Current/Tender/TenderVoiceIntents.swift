@@ -43,7 +43,7 @@ final class TenderVoiceRequest {
 
 struct OpenTenderVoiceIntent: AppIntent {
     static var title: LocalizedStringResource = "Open Voice Mode"
-    static var description = IntentDescription("Speak or type a Tender command.")
+    static var description = IntentDescription("Speak or type a Money App command.")
     static var openAppWhenRun = true
     static var authenticationPolicy: IntentAuthenticationPolicy = .requiresLocalDeviceAuthentication
 
@@ -55,7 +55,7 @@ struct OpenTenderVoiceIntent: AppIntent {
 
 struct WakeNovaIntent: AppIntent {
     static var title: LocalizedStringResource = "Wake Nova"
-    static var description = IntentDescription("Open Tender and listen for one request.")
+    static var description = IntentDescription("Open Money App and listen for one request.")
     static var openAppWhenRun = true
     static var authenticationPolicy: IntentAuthenticationPolicy = .requiresLocalDeviceAuthentication
 
@@ -66,12 +66,12 @@ struct WakeNovaIntent: AppIntent {
 }
 
 struct RunTenderCommandIntent: AppIntent {
-    static var title: LocalizedStringResource = "Run a Tender Command"
-    static var description = IntentDescription("Open Tender to review a purchase, grocery, budget, or subscription command.")
+    static var title: LocalizedStringResource = "Run a Money App Command"
+    static var description = IntentDescription("Open Money App to review a purchase, grocery, budget, or subscription command.")
     static var openAppWhenRun = true
     static var authenticationPolicy: IntentAuthenticationPolicy = .requiresLocalDeviceAuthentication
 
-    @Parameter(title: "Command", requestValueDialog: "What would you like to do in Tender?")
+    @Parameter(title: "Command", requestValueDialog: "What would you like to do in Money App?")
     var command: String
 
     static var parameterSummary: some ParameterSummary { Summary("Run \(\.$command)") }
@@ -89,7 +89,7 @@ struct RunTenderCommandIntent: AppIntent {
               let change = try? parsed.change(in: store.ledger),
               change.canSaveFromSiri else {
             handoff.open(command)
-            return .result(dialog: "Continue in Tender.")
+            return .result(dialog: "Continue in Money App.")
         }
         try await requestConfirmation(actionName: .continue, dialog: "\(change.title). \(change.detail).")
         try Task.checkCancellation()
@@ -99,12 +99,12 @@ struct RunTenderCommandIntent: AppIntent {
             do { try change.apply(to: &ledger) } catch { failure = error; throw error }
         }) else { throw failure ?? VoiceCommandError.changed }
         await store.refreshReminders()
-        return .result(dialog: "Saved in Tender.")
+        return .result(dialog: "Saved in Money App.")
     }
 }
 
 struct OpenTenderScreenIntent: AppIntent {
-    static var title: LocalizedStringResource = "Open Tender Screen"
+    static var title: LocalizedStringResource = "Open Money App Screen"
     static var openAppWhenRun = true
     static var authenticationPolicy: IntentAuthenticationPolicy = .requiresLocalDeviceAuthentication
 
@@ -121,7 +121,7 @@ struct OpenTenderScreenIntent: AppIntent {
 
 enum TenderShortcutScreen: String, AppEnum {
     case budgets, groceries, activity, accounts, subscriptions, shopping, transactions, settings, archive, backup, reminders
-    static var typeDisplayRepresentation: TypeDisplayRepresentation = "Tender Screen"
+    static var typeDisplayRepresentation: TypeDisplayRepresentation = "Money App Screen"
     static var caseDisplayRepresentations: [Self: DisplayRepresentation] = [
         .budgets: "Budgets", .groceries: "Groceries", .activity: "Activity", .accounts: "Accounts",
         .subscriptions: "Subscriptions", .shopping: "Shopping Mode", .transactions: "Transactions",

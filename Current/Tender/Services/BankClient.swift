@@ -114,7 +114,7 @@ struct BankClient {
         if let accountScope, accountAuth?.storageKey != accountScope { throw BankError.message("Sign-in changed. Open Accounts again.") }
         guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode), data.count < 25_000_000 else {
             let code = (response as? HTTPURLResponse)?.statusCode
-            if code == 401 { throw BankError.message(accountScope == nil ? "The bridge access token was rejected. Check your saved configuration." : "The bank service couldn’t verify your Tender sign-in. Sign back into the same Tender account.") }
+            if code == 401 { throw BankError.message(accountScope == nil ? "The bridge access token was rejected. Check your saved configuration." : "The bank service couldn’t verify your Money App sign-in. Sign back into the same Money App account.") }
             if [400, 404, 409, 502, 503].contains(code ?? 0), let message = (try? JSONDecoder().decode([String: String].self, from: data))?["error"], message.count < 500 {
                 throw BankError.message(message)
             }

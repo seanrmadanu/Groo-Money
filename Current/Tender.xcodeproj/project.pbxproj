@@ -297,10 +297,12 @@
 				DEVELOPMENT_TEAM = M955JC8G35;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = Tender/Info.plist;
-				INFOPLIST_KEY_CFBundleDisplayName = Tender;
+				INFOPLIST_KEY_CFBundleDisplayName = "Money App";
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.finance";
 				INFOPLIST_KEY_LSSupportsOpeningDocumentsInPlace = YES;
 				INFOPLIST_KEY_NSCameraUsageDescription = "Use the camera when you choose to scan a price label, photograph a receipt or bill, or take a profile photo.";
+				INFOPLIST_KEY_NSMicrophoneUsageDescription = "Listen for a request when you wake Nova or dictate in Money App.";
+				INFOPLIST_KEY_NSSpeechRecognitionUsageDescription = "Transcribe Money App commands, shopping items, and subscription details.";
 				INFOPLIST_KEY_UISupportedInterfaceOrientations = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
 				INFOPLIST_KEY_UISupportsDocumentBrowser = NO;
 				LD_RUNPATH_SEARCH_PATHS = (
@@ -325,10 +327,12 @@
 				DEVELOPMENT_TEAM = M955JC8G35;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = Tender/Info.plist;
-				INFOPLIST_KEY_CFBundleDisplayName = Tender;
+				INFOPLIST_KEY_CFBundleDisplayName = "Money App";
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.finance";
 				INFOPLIST_KEY_LSSupportsOpeningDocumentsInPlace = YES;
 				INFOPLIST_KEY_NSCameraUsageDescription = "Use the camera when you choose to scan a price label, photograph a receipt or bill, or take a profile photo.";
+				INFOPLIST_KEY_NSMicrophoneUsageDescription = "Listen for a request when you wake Nova or dictate in Money App.";
+				INFOPLIST_KEY_NSSpeechRecognitionUsageDescription = "Transcribe Money App commands, shopping items, and subscription details.";
 				INFOPLIST_KEY_UISupportedInterfaceOrientations = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
 				INFOPLIST_KEY_UISupportsDocumentBrowser = NO;
 				LD_RUNPATH_SEARCH_PATHS = (

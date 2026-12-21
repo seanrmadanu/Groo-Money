@@ -89,7 +89,7 @@ struct ReportView: View {
             .onChange(of: weekly) { _, _ in selectedDay = nil }
             .animation(reduceMotion ? nil : .easeInOut(duration: 0.3), value: weekly)
             .animation(reduceMotion ? nil : .easeInOut(duration: 0.3), value: periodOffset)
-            .fileExporter(isPresented: $export, document: document, contentType: .plainText, defaultFilename: "Tender-\(weekly ? "Weekly" : month.formatted(.dateTime.month(.wide)))-Summary.txt") { result in if case .failure = result { store.error = "The summary couldn’t be exported. Try another location in Files." } }
+            .fileExporter(isPresented: $export, document: document, contentType: .plainText, defaultFilename: "Money App-\(weekly ? "Weekly" : month.formatted(.dateTime.month(.wide)))-Summary.txt") { result in if case .failure = result { store.error = "The summary couldn’t be exported. Try another location in Files." } }
     }
     private func changePeriod(_ delta: Int) {
         setPeriodOffset(periodOffset + delta)
@@ -135,7 +135,7 @@ struct ReportView: View {
         return "\(top.name) is your largest category this period at \(Money.format(total)) across \(count) purchases."
     }
     private func reportText(_ summary: SpendingSummary) -> String {
-        var lines = ["Tender — \(weekly ? "Weekly" : "Monthly") Summary", "\(interval.start.formatted(date: .abbreviated, time: .omitted)) – \(min(interval.end.addingTimeInterval(-1), Date()).formatted(date: .abbreviated, time: .omitted))", store.ledger.isDemo ? "SAMPLE DATA" : "Posted bank purchases and recorded expenses · USD", "", "Spent: \(Money.format(summary.total))"]
+        var lines = ["Money App — \(weekly ? "Weekly" : "Monthly") Summary", "\(interval.start.formatted(date: .abbreviated, time: .omitted)) – \(min(interval.end.addingTimeInterval(-1), Date()).formatted(date: .abbreviated, time: .omitted))", store.ledger.isDemo ? "SAMPLE DATA" : "Posted bank purchases and recorded expenses · USD", "", "Spent: \(Money.format(summary.total))"]
         for category in store.ledger.categories { lines.append("\(category.name): \(Money.format(summary.categories[category.id] ?? 0))") }
         lines.append("Fixed expense payments: \(Money.format(summary.fixed))")
         lines.append("Needs an envelope: \(Money.format(summary.unassigned))")

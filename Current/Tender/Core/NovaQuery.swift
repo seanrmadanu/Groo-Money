@@ -9,7 +9,7 @@ enum NovaQuery {
             return "Hi, I’m Nova. Ask about your money, check a purchase, or tell me what to add. I’ll show you any change before saving it."
         }
         if ["help", "what can you do", "what can i ask", "nova help"].contains(text) {
-            return "I can look up balances, spending, budgets, groceries and prices, bills, trials, purchases and receipt items. Try ‘Spending at Costco from Cash this month’, ‘Compare spending this month and last month’, ‘Can I afford $20 in Groceries’, or ‘Find receipts for milk’.\nI can prepare purchases, grocery lists, budgets, fixed bills, balance updates and reminders for review. For matching bank purchases, receipt capture, detailed edits, restoring items, exports or privacy controls, I open Tender’s existing screens. I can’t move money or cancel a service with its provider."
+            return "I can look up balances, spending, budgets, groceries and prices, bills, trials, purchases and receipt items. Try ‘Spending at Costco from Cash this month’, ‘Compare spending this month and last month’, ‘Can I afford $20 in Groceries’, or ‘Find receipts for milk’.\nI can prepare purchases, grocery lists, budgets, fixed bills, balance updates and reminders for review. For matching bank purchases, receipt capture, detailed edits, restoring items, exports or privacy controls, I open Money App’s existing screens. I can’t move money or cancel a service with its provider."
         }
         if let comparison = comparison(text, ledger: ledger, now: now, calendar: calendar) { return comparison }
         if let spending = NovaSpendingRequest.parse(text, now: now, calendar: calendar) { return spending.answer(ledger: ledger, now: now) }
@@ -26,7 +26,7 @@ enum NovaQuery {
         }
         if ["my reminders", "reminder status", "are reminders on"].contains(text) {
             let enabled = ledger.appPreferences?.remindersEnabled ?? true
-            return "Tender’s reminders are \(enabled ? "enabled" : "disabled"). System notification permission also needs to be enabled. Say ‘Open reminders’ to review settings, or ‘Edit subscription [name]’ to change a bill’s reminder."
+            return "Money App’s reminders are \(enabled ? "enabled" : "disabled"). System notification permission also needs to be enabled. Say ‘Open reminders’ to review settings, or ‘Edit subscription [name]’ to change a bill’s reminder."
         }
         return nil
     }
@@ -84,7 +84,7 @@ enum NovaQuery {
             return "\(category.name): \(Money.format(allocation)) allocated · \(Money.format(spent)) spent · \(Money.format(allocation - spent)) remaining"
         }
         let explicit = ledger.monthlyBudgetPlans?[MonthlyBudgetPlan.key(for: anchor)] != nil
-        return "Budget \(period.name): \(Money.format(plan.total)).\n" + rows.joined(separator: "\n") + "\nUnpaid fixed-expense reserve: \(Money.format(ledger.fixedReserve(at: anchor)))." + (!explicit ? " No separate plan was saved for this month; Tender’s default allocations are shown." : "")
+        return "Budget \(period.name): \(Money.format(plan.total)).\n" + rows.joined(separator: "\n") + "\nUnpaid fixed-expense reserve: \(Money.format(ledger.fixedReserve(at: anchor)))." + (!explicit ? " No separate plan was saved for this month; Money App’s default allocations are shown." : "")
     }
     private static func shoppingAnswer(_ text: String, ledger: Ledger, now: Date) -> String? {
         guard let captures = capture(#"^(?:can i afford|check) \$?(\d+(?:\.\d{1,2})?) (?:for|in) (.+)$"#, text), let amount = Money.cents(captures[0]) else { return nil }
@@ -93,7 +93,7 @@ enum NovaQuery {
             let category = try VoiceCommand.match(captures[1], in: ledger.categories, named: \.name)
             let result = ledger.shopping(amount: amount, category: category, at: now)
             guard result.hasAccount else { return "Add an account before using the shopping estimate." }
-            return "Recorded shopping estimate for \(Money.format(amount)) in \(category.name): \(result.fits ? "fits" : "does not fit") Tender’s shopping calculation.\nCategory afterward: \(Money.format(result.categoryAfter)). Saved balances after recurring reserves and this purchase: \(Money.format(result.cashAfter)).\nFixed-expense reserve tracked separately: \(Money.format(ledger.fixedReserve(at: now))). This is an estimate, not a guarantee of affordability; unknown obligations and stale balances can change the result. Open Shopping to review."
+            return "Recorded shopping estimate for \(Money.format(amount)) in \(category.name): \(result.fits ? "fits" : "does not fit") Money App’s shopping calculation.\nCategory afterward: \(Money.format(result.categoryAfter)). Saved balances after recurring reserves and this purchase: \(Money.format(result.cashAfter)).\nFixed-expense reserve tracked separately: \(Money.format(ledger.fixedReserve(at: now))). This is an estimate, not a guarantee of affordability; unknown obligations and stale balances can change the result. Open Shopping to review."
         } catch { return error.localizedDescription }
     }
     static func groceryBatch(_ request: String, now: Date = Date()) throws -> VoiceChange? {

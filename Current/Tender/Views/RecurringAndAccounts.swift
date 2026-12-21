@@ -161,14 +161,14 @@ struct RecurringForm: View {
                         }
                     }
                     if store.ledger.appPreferences?.remindersEnabled == false {
-                        Text("Tender reminders are off in Settings.").font(.footnote).foregroundStyle(Ink.warning)
+                        Text("Money App reminders are off in Settings.").font(.footnote).foregroundStyle(Ink.warning)
                     }
                 }
             }
             if existing != nil {
                 Section {
                     Toggle("Cancelled with provider", isOn: $cancelled)
-                    Text("This stops Tender reminders and forecasts after saving. It does not cancel the service. Turn off to resume tracking.").font(.caption)
+                    Text("This stops Money App reminders and forecasts after saving. It does not cancel the service. Turn off to resume tracking.").font(.caption)
                 }
                 Section("Record payment") {
                     Picker("Paid from", selection: $account) { Text("Choose").tag(UUID?.none); ForEach(store.ledger.activeAccounts) { Text($0.name).tag(Optional($0.id)) } }

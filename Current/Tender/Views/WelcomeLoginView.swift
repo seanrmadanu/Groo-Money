@@ -16,7 +16,7 @@ struct WelcomeLoginView: View {
                 }.padding(.top, 30).accessibilityElement(children: .combine)
                 PaperDivider()
                 VStack(alignment: .leading, spacing: 12) {
-                    Text("Sign in to Tender")
+                    Text("Sign in to Money App")
                         .font(.largeTitle.bold()).foregroundStyle(Ink.heading)
                         .fixedSize(horizontal: false, vertical: true)
                     Text("Sign in or create an account to start your ledger.")

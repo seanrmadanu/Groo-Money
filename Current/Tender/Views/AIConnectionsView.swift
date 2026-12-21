@@ -34,7 +34,7 @@ struct AIConnectionsView: View {
             #endif
             Section {
                 Label(store.cloudState.enabled ? "Cloud sync is on" : "Stored on this phone", systemImage: store.cloudState.enabled ? "checkmark.icloud" : "iphone")
-                Text("Connect an assistant to Tender to manage purchases, groceries, subscriptions, budgets and Archive, or read spending reports. Changes save immediately and show the assistant’s logo. For Settings, your assistant can show you the steps to follow in Tender.").font(.subheadline)
+                Text("Connect an assistant to Money App to manage purchases, groceries, subscriptions, budgets and Archive, or read spending reports. Changes save immediately and show the assistant’s logo. For Settings, your assistant can show you the steps to follow in Money App.").font(.subheadline)
                 if store.cloudState.enabled {
                     Button("Disconnect all AI access", role: .destructive) { Task { await store.disconnectAllAI(); await refreshConnections() } }
                 } else {
@@ -42,12 +42,12 @@ struct AIConnectionsView: View {
                 }
                 if store.cloudBusy { ProgressView("Syncing your ledger…") }
                 if let warning = store.cloudMessage { Text(warning).font(.footnote).foregroundStyle(Ink.warning) }
-                if !store.canConnectAI { Text("Sign in to your Tender account to enable connections.").font(.footnote) }
+                if !store.canConnectAI { Text("Sign in to your Money App account to enable connections.").font(.footnote) }
                 if !configured {
                     Text("The cloud connection service is not ready or could not be reached. Your phone ledger stays available.").font(.footnote).foregroundStyle(Ink.muted)
                     Button("Check connection service") { Task { await refresh() } }.disabled(checking)
                 }
-            } footer: { Text("Enabling shares this account’s ledger—including balances, purchases, budgets and notes—with Tender’s cloud service. Receipt and profile-photo files stay on this phone. Each AI gets access only after you approve its connection. You can disconnect access here at any time.") }
+            } footer: { Text("Enabling shares this account’s ledger—including balances, purchases, budgets and notes—with Money App’s cloud service. Receipt and profile-photo files stay on this phone. Each AI gets access only after you approve its connection. You can disconnect access here at any time.") }
             if store.cloudConflict != nil {
                 Section("Sync needs review") {
                     Text("The phone and cloud contain conflicting edits. Recovery copies of both will be kept before you choose a version.")
@@ -61,10 +61,10 @@ struct AIConnectionsView: View {
                 ForEach([AssistantProvider.chatgpt, .claude], id: \.self) { provider in
                     HStack { AssistantMark(provider: provider, size: 24); Text(provider.name); Spacer(); Text(connections.contains { $0.provider == provider } ? "Connected" : "Not connected").font(.caption).foregroundStyle(Ink.muted) }
                 }
-                Text("In ChatGPT on the web, add Tender using Add custom MCP server in Plugins. In Claude, add a custom connector in Connectors. Use this server address:").font(.footnote)
+                Text("In ChatGPT on the web, add Money App using Add custom MCP server in Plugins. In Claude, add a custom connector in Connectors. Use this server address:").font(.footnote)
                 Text(AIConnectionsClient.server + "/mcp").font(.caption.monospaced()).textSelection(.enabled)
                 Button("Copy server address", systemImage: "doc.on.doc") { UIPasteboard.general.string = AIConnectionsClient.server + "/mcp" }
-                Text("Their sign-in window gives you a connection code. On iPhone, Open Tender fills it automatically. From a computer, paste the code here.").font(.footnote)
+                Text("Their sign-in window gives you a connection code. On iPhone, Open Money App fills it automatically. From a computer, paste the code here.").font(.footnote)
                 TextField("Connection code", text: $code).textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.asciiCapable).accessibilityIdentifier("ai-connection-code")
                 Button("Review connection") { Task { await openCode() } }.disabled(validCode == nil || !store.canConnectAI || checking)
                 if let message { Text(message).font(.footnote).foregroundStyle(Ink.warning) }
@@ -100,11 +100,11 @@ struct AIConnectionsView: View {
             .confirmationDialog("Enable cloud connections?", isPresented: $enable, titleVisibility: .visible) {
                 Button("Enable and sync this account") { Task { await store.synchronizeCloud(enabling: true); await refreshConnections() } }.accessibilityIdentifier("ai-confirm-enable")
                 Button("Cancel", role: .cancel) {}
-            } message: { Text("Your ledger will be saved to your private Tender cloud account. AI tools can read or update it only after you approve each connection.") }
+            } message: { Text("Your ledger will be saved to your private Money App cloud account. AI tools can read or update it only after you approve each connection.") }
             .confirmationDialog("Resolve this sync conflict?", isPresented: Binding(get: { conflictChoice != nil }, set: { if !$0 { conflictChoice = nil } }), titleVisibility: .visible) {
                 Button("Use selected version") { if let choice = conflictChoice { conflictChoice = nil; Task { await store.resolveCloudConflict(usePhone: choice) } } }
                 Button("Cancel", role: .cancel) { conflictChoice = nil }
-            } message: { Text("The selected version will replace conflicting records. Recovery copies are kept in Tender’s local files.") }
+            } message: { Text("The selected version will replace conflicting records. Recovery copies are kept in Money App’s local files.") }
             .sheet(item: $authorization) { item in NavigationStack { AIConnectionApproval(request: item) { Task { await refreshConnections() } } } }
     }
     private func refresh() async {
@@ -144,7 +144,7 @@ private struct AIConnectionApproval: View {
                 else { Text("The client name is self-reported. Approve only the connection you just started at the return address above.").font(.footnote) }
                 Text("Sharing as \(auth.email)").font(.footnote)
                 Text(request.scopes.contains("ledger.write") ? "Can read and immediately update supported purchases, groceries, recurring payments, budgets and Archive items. Changes show the connection’s source badge." : "Can read the account balances, budgets and purchases you ask about.")
-                Text("You make Settings changes in Tender. Your assistant can guide you through the steps. Bank access is limited to bank names and balances. You handle payments, sign-in, permissions, photos, reset and data deletion yourself.").font(.footnote)
+                Text("You make Settings changes in Money App. Your assistant can guide you through the steps. Bank access is limited to bank names and balances. You handle payments, sign-in, permissions, photos, reset and data deletion yourself.").font(.footnote)
             }
             if approved {
                 Section { Text("Approved. Return to the original ChatGPT or Claude sign-in window to finish connecting."); Button("Done") { dismiss() } }
@@ -157,7 +157,7 @@ private struct AIConnectionApproval: View {
                         do { let _: AIEmptyResponse = try await store.aiClient.call("v3/authorize/" + request.id, method: "POST"); approved = true; finished() }
                         catch { self.error = error.localizedDescription }
                     } }
-                    if !store.cloudState.enabled { Text("This also saves this account’s ledger, including balances and notes, to your private Tender cloud account. Receipt/photo files stay here.").font(.footnote) }
+                    if !store.cloudState.enabled { Text("This also saves this account’s ledger, including balances and notes, to your private Money App cloud account. Receipt/photo files stay here.").font(.footnote) }
                     if busy { ProgressView("Connecting…") }
                     if let error { Text(error).foregroundStyle(Ink.warning) }
                 }
