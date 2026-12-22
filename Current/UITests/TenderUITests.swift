@@ -1594,7 +1594,8 @@ final class TenderUITests: XCTestCase {
                f.width > 0, f.maxY > 0, f.minY < height, f.maxX > 0, f.minX < width, f.minX < -1 || f.maxX > width + 1 {
                 cut.append("\(item.label.prefix(40)) \(Int(f.minX))...\(Int(f.maxX))")
             }
-            item.children.forEach(visit)
+            // Home's cards wait off screen until swiped to.
+            if item.identifier != "home-glance" { item.children.forEach(visit) }
         }
         visit(root)
         XCTAssertTrue(cut.isEmpty, "\(screen) (\(Int(width)) pt): \(cut.prefix(6))", file: file, line: line)
@@ -1644,5 +1645,35 @@ final class TenderUITests: XCTestCase {
         app.launch(); XCTAssertTrue(dock.waitForExistence(timeout: 10)); Thread.sleep(forTimeInterval: 1)
         nothingIsCutOff("Home started in landscape"); saveScreen("Home started in landscape")
         turn(.portrait); homeFitsTheScreen("after starting in landscape"); nothingIsCutOff("Home after starting in landscape")
+    }
+    func testHomeCardStaysInPlaceAfterTurningThePhone() {
+        openSample()
+        let glance = app.scrollViews["home-glance"], card = app.buttons["home-safe-to-spend"]
+        glance.swipeLeft(); XCTAssertTrue(card.waitForExistence(timeout: 5))
+        for side in [UIDeviceOrientation.landscapeLeft, .landscapeRight] {
+            turn(side); XCTAssertEqual(card.frame.minX, glance.frame.minX, accuracy: 2, "landscape")
+            turn(.portrait); XCTAssertEqual(card.frame.minX, glance.frame.minX, accuracy: 2, "portrait")
+            XCTAssertLessThanOrEqual(card.frame.maxX, glance.frame.maxX + 1)
+        }
+        saveScreen("Home card after turning")
+    }
+    func testHomeCardsStartOverForTheNextAccount() {
+        func cards() -> (city: String, spend: String) {
+            let glance = app.scrollViews["home-glance"]
+            XCTAssertTrue(glance.waitForExistence(timeout: 5))
+            let city = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Test City")).firstMatch
+            glance.swipeLeft(); XCTAssertTrue(city.waitForExistence(timeout: 5))
+            let spend = app.buttons["home-safe-to-spend"]
+            glance.swipeLeft(); XCTAssertTrue(spend.waitForExistence(timeout: 5))
+            return (city.label, spend.label)
+        }
+        openTestAccounts("--test-accounts-reset"); signIn("Avery")
+        let avery = cards()
+        XCTAssertTrue(avery.city.contains("Test City 1"), avery.city); XCTAssertTrue(avery.spend.contains("$"), avery.spend)
+        signOut(); XCTAssertTrue(welcome.waitForExistence(timeout: 5)); signIn("Jordan")
+        XCTAssertTrue(app.scrollViews["home-glance"].staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Jordan")).firstMatch.waitForExistence(timeout: 5), "The cards start again at the greeting.")
+        let jordan = cards()
+        XCTAssertTrue(jordan.city.contains("Test City 2"), jordan.city); XCTAssertTrue(jordan.spend.contains("$"), jordan.spend)
+        XCTAssertNotEqual(jordan.spend, avery.spend)
     }
 }

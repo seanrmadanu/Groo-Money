@@ -132,10 +132,12 @@ enum TestAccounts {
             ledger.accounts = [Account(name: "Avery Checking", available: 240_000)]
             ledger.expenses = [Expense(merchant: "Avery’s Bakery", amount: 1250, categoryID: ledger.categories[0].id, accountID: ledger.accounts[0].id)]
             ledger.groceries = [grocery("Avery’s apples")]
+            ledger.monthlyBudgetPlans = [MonthlyBudgetPlan.key(for: Date()): MonthlyBudgetPlan(total: 90000)]
         case "test-jordan":
             ledger.accounts = [Account(name: "Jordan Savings", available: 31_055)]
             ledger.expenses = [Expense(merchant: "Jordan’s Books", amount: 4200, categoryID: ledger.categories[2].id, accountID: ledger.accounts[0].id)]
             ledger.groceries = [grocery("Jordan’s juice")]
+            ledger.monthlyBudgetPlans = [MonthlyBudgetPlan.key(for: Date()): MonthlyBudgetPlan(total: 20000)]
         default: return nil
         }
         return ledger

@@ -236,6 +236,7 @@ struct PrivacySettingsView: View {
             Section(caps: "Protection") {
                 Text("Bank credentials stay in the encrypted backend vault. Device access uses Keychain, and ledger and receipt files use iOS file protection. Photo recognition and \(AppName.text)’s dictation run on device.")
                 Text("AI Connections is optional. Approved assistants can use your shared app information, including bank names and balances. Bank account/card numbers and connection credentials are excluded from AI tools. Receipt and profile-photo files stay on this device. Your exported backups follow your own storage settings.").font(.footnote)
+                Text("Weather on Home is optional. If you allow location, your approximate location is sent only to the National Weather Service while the app is open, and isn’t saved on this device.").font(.footnote)
             }
             Section {
                 if !resetApp { Button("Wipe My Bank Information", role: .destructive) { bankOnly = true; confirm = true }.disabled(busy || store.bankUpdating || store.gmail.busy) }

@@ -426,21 +426,13 @@ private struct HomeHeader: View {
     @Binding var tab: Int
     let add: () -> Void
 
-    private var greeting: String {
-        let hour = Calendar.current.component(.hour, from: now)
-        let period = hour < 12 ? "morning" : hour < 18 ? "afternoon" : "evening"
-        let name = (store.ledger.profileName ?? auth.profile?.displayName)?.split(separator: " ").first
-        return "Good " + period + (name.map { ", " + String($0) } ?? "")
+    private var firstName: String? {
+        (store.ledger.profileName ?? auth.profile?.displayName)?.split(separator: " ").first.map(String.init)
     }
 
     var body: some View {
-        HStack {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(now, format: .dateTime.weekday(.wide).month(.abbreviated).day())
-                    .font(.subheadline.weight(.medium)).foregroundStyle(SkyInk.muted)
-                Text(greeting).font(.title2.bold()).foregroundStyle(Ink.heading).minimumScaleFactor(0.75).accessibilityAddTraits(.isHeader)
-            }
-            Spacer()
+        HStack(alignment: .top) {
+            HomeGlance(now: now, name: firstName) { tab = 1 }
             Button(action: add) {
                 AddGlyph()
             }.accessibilityLabel("Add manual expense").accessibilityIdentifier("Record Purchase")
