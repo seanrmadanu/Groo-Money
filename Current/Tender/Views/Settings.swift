@@ -17,9 +17,11 @@ struct SettingsView: View {
             }.paperListRows()
             Section(caps: "Signed in") {
                 Text(auth.email)
-                Button("Sign Out", role: .destructive) { auth.signOut() }.foregroundStyle(Ink.danger)
-                    .disabled(auth.busy || store.gmail.busy || store.bankUpdating || store.bankMaintenance)
-                if let message = auth.message { Text(message).font(.caption) }
+                if auth.sessionExpired { SignInExpiredNotice() }
+                SignOutRow()
+                #if DEBUG && targetEnvironment(simulator)
+                if TestAccounts.isOn { TestAccountsWaiting() }
+                #endif
             }.paperListRows()
             Section(caps: "Your money") {
                 NavigationLink { AccountForm() } label: { Label("Accounts & Cash Wallet", systemImage: "wallet.bifold").labelStyle(SettingsIconStyle(tile: 0x3F7A4E)) }
@@ -65,16 +67,49 @@ struct SettingsView: View {
     }
 }
 
+private struct SignOutRow: View {
+    @Environment(AccountAuth.self) private var auth
+    @Environment(LedgerStore.self) private var store
+    @State private var confirming = false
+    @State private var syncing = false
+    @State private var syncFailed = false
+    private var updating: Bool { store.gmail.busy || store.bankUpdating || store.bankMaintenance }
+    var body: some View {
+        Button("Sign Out", role: .destructive) { syncFailed = false; confirming = true }.foregroundStyle(Ink.danger)
+            .disabled(auth.busy || syncing || updating).accessibilityIdentifier("sign-out")
+            .confirmationDialog(store.hasUnsyncedChanges ? "Some changes aren’t in your cloud copy yet" : "Sign out of \(AppName.text)?", isPresented: $confirming, titleVisibility: .visible) {
+                if store.hasUnsyncedChanges {
+                    if store.cloudConflict == nil { Button("Sync, Then Sign Out") { Task { await syncThenSignOut() } } }
+                    Button("Sign Out Without Syncing", role: .destructive) { auth.signOut() }
+                } else { Button("Sign Out", role: .destructive) { auth.signOut() } }
+                Button("Cancel", role: .cancel) {}
+            } message: { Text(explanation) }
+        if syncing { ProgressView("Syncing your changes…") }
+        else if updating { Text("You can sign out when the current update finishes.").font(.caption).foregroundStyle(Ink.muted) }
+        if syncFailed { Text("Your changes couldn’t be synced, so you’re still signed in.").font(.caption).foregroundStyle(Ink.warning).accessibilityIdentifier("sign-out-sync-failed") }
+        SignInMessage()
+    }
+    private var explanation: String {
+        if store.hasUnsyncedChanges { return "They’re saved only on this iPhone. They’ll be here when you sign back in on it, but not on another device." }
+        return "Your ledger stays on this iPhone, and opens only when you sign back in to this account." + (store.cloudState.enabled ? "" : " It isn’t saved in the cloud.")
+    }
+    private func syncThenSignOut() async {
+        syncing = true; defer { syncing = false }
+        await store.synchronizeCloud(waitForInFlight: true)
+        if store.hasUnsyncedChanges { syncFailed = true } else { auth.signOut() }
+    }
+}
+
 private struct NovaSettingsView: View {
     var body: some View {
         PaperForm {
             Section {
-                Text("1. In Shortcuts, create a shortcut with Money App’s Wake Nova action.")
+                Text("1. In Shortcuts, create a shortcut with \(AppName.text)’s Wake Nova action.")
                 Text("2. In iPhone Settings, go to Accessibility → Vocal Shortcuts and add your Wake Nova shortcut.")
                 Text("3. Enter ‘Hey Nova’ and repeat it when your iPhone asks.")
                 Link("Open Shortcuts", destination: URL(string: "shortcuts://")!)
             } header: { SectionTitle("Wake Nova with your voice") }
-              footer: { Text("Your iPhone recognizes the phrase. Money App then listens on-device for one request and shows a blue border while the mic is active.") }
+              footer: { Text("Your iPhone recognizes the phrase. \(AppName.text) then listens on-device for one request and shows a blue border while the mic is active.") }
             .paperListRows()
             Section {
                 Button("Try Nova", systemImage: "mic") {
@@ -90,9 +125,9 @@ struct UpdateSettingsView: View {
     var body: some View {
         PaperForm {
             Section {
-                Text("Bank balances and activity update automatically when you open Money App, every five minutes while it is active, and after the internet reconnects. Banks can take time to post changes.")
+                Text("Bank balances and activity update automatically when you open \(AppName.text), every five minutes while it is active, and after the internet reconnects. Banks can take time to post changes.")
                 BankSyncStatusView()
-                Text("Without internet, Money App keeps your last saved information and shows when it was updated.").font(.footnote)
+                Text("Without internet, \(AppName.text) keeps your last saved information and shows when it was updated.").font(.footnote)
             } header: { SectionTitle("Bank freshness") }
             Section {
                 Toggle("Shopping & recurring reminders", isOn: Binding(get: { store.ledger.appPreferences?.remindersEnabled ?? true }, set: { value in
@@ -102,7 +137,7 @@ struct UpdateSettingsView: View {
                     }
                     if saved { Task { await store.refreshReminders() } }
                 })).accessibilityIdentifier("app-reminders-enabled")
-                Text("Shopping reminders arrive one hour before the time you confirm. Subscription and trial reminders arrive at 9 AM on the day you choose. Money App schedules the nearest 60 future reminders.")
+                Text("Shopping reminders arrive one hour before the time you confirm. Subscription and trial reminders arrive at 9 AM on the day you choose. \(AppName.text) schedules the nearest 60 future reminders.")
                 Button("Enable Notifications") { Task { _ = await store.enableReminders(); await store.refreshReminders() } }
             } header: { SectionTitle("Reminders") }
         }.paperForm().navigationTitle("Updates & Reminders")
@@ -117,7 +152,7 @@ struct ShortcutSettingsView: View {
     var body: some View {
         PaperForm {
             Section(caps: "Back Tap") {
-                Text("1. In Shortcuts, create a shortcut and add the Open Money App Quick Actions action.")
+                Text("1. In Shortcuts, create a shortcut and add the Open Quick Actions action from \(AppName.text).")
                 Text("2. In iPhone Settings, open Accessibility → Touch → Back Tap and choose Double Tap or Triple Tap.")
                 Text("3. Select the shortcut you created, then tap the back of your iPhone to try it.")
                 Link("Open Shortcuts", destination: URL(string: "shortcuts://")!)
@@ -147,13 +182,13 @@ struct BackupSettingsView: View {
     @State private var pending: Data?
     @State private var document = ExportDocument(data: Data())
     @State private var type = UTType.json
-    @State private var filename = "Money App-Backup.json"
+    @State private var filename = "\(AppName.text)-Backup.json"
     @State private var saved: String?
     var body: some View {
         PaperForm {
             Section {
                 Button("Save Complete Backup", systemImage: "icloud.and.arrow.up") {
-                    do { prepare(try store.completeBackup(), name: "Money App-Backup.json", type: .json) }
+                    do { prepare(try store.completeBackup(), name: "\(AppName.text)-Backup.json", type: .json) }
                     catch { store.error = "Backup could not be created. Check that attachments are present and total no more than 60 MB." }
                 }
                 Button("Restore Backup", systemImage: "icloud.and.arrow.down") { importer = true }.disabled(store.bankUpdating)
@@ -161,10 +196,10 @@ struct BackupSettingsView: View {
             } footer: { Text("Choose iCloud Drive in the Files sheet. The complete backup includes receipts and photos. Saving is manual; this free-team build does not enable an iCloud container or automatic synchronization. Restoring requires bank reauthorization before updates resume.") }
             Section {
                 DisclosureGroup("Export for analysis") {
-                    Button("Ledger JSON") { do { prepare(try JSONEncoder.tender.encode(store.ledger), name: "Money App-Ledger.json", type: .json) } catch { store.error = "Could not create export." } }
-                    Button("Expenses CSV") { prepare(Data(store.csv().utf8), name: "Money App-Expenses.csv", type: .commaSeparatedText) }
-                    Button("Weekly Summary") { prepare(Data(store.summary(days: 7).utf8), name: "Money App-Weekly.txt", type: .plainText) }
-                    Button("Monthly Summary") { prepare(Data(store.summary().utf8), name: "Money App-Monthly.txt", type: .plainText) }
+                    Button("Ledger JSON") { do { prepare(try JSONEncoder.tender.encode(store.ledger), name: "\(AppName.text)-Ledger.json", type: .json) } catch { store.error = "Could not create export." } }
+                    Button("Expenses CSV") { prepare(Data(store.csv().utf8), name: "\(AppName.text)-Expenses.csv", type: .commaSeparatedText) }
+                    Button("Weekly Summary") { prepare(Data(store.summary(days: 7).utf8), name: "\(AppName.text)-Weekly.txt", type: .plainText) }
+                    Button("Monthly Summary") { prepare(Data(store.summary().utf8), name: "\(AppName.text)-Monthly.txt", type: .plainText) }
                 }
             } footer: { Text("Analysis exports omit attachment files. Exports contain financial information; bank access tokens are never included.") }
         }.paperForm().navigationTitle("Backup & Restore")
@@ -177,7 +212,7 @@ struct BackupSettingsView: View {
                     let url = try result.get(); let access = url.startAccessingSecurityScopedResource(); defer { if access { url.stopAccessingSecurityScopedResource() } }
                     guard (try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0) < LedgerArchive.maximumEncodedBytes else { throw LedgerError.invalidBackup }
                     pending = try Data(contentsOf: url); confirm = true
-                } catch { store.error = "Choose a valid Money App backup under 120 MB." }
+                } catch { store.error = "Choose a valid \(AppName.text) backup under 120 MB." }
             }
             .confirmationDialog("Replace this ledger with your backup? A local recovery copy will be kept. Bank updates will pause until you reauthorize your connection.", isPresented: $confirm, titleVisibility: .visible) {
                 Button("Restore", role: .destructive) { if let pending { store.restore(pending) }; pending = nil }
@@ -199,13 +234,13 @@ struct PrivacySettingsView: View {
     var body: some View {
         PaperForm {
             Section(caps: "Protection") {
-                Text("Bank credentials stay in the encrypted backend vault. Device access uses Keychain, and ledger and receipt files use iOS file protection. Photo recognition and Money App’s dictation run on device.")
+                Text("Bank credentials stay in the encrypted backend vault. Device access uses Keychain, and ledger and receipt files use iOS file protection. Photo recognition and \(AppName.text)’s dictation run on device.")
                 Text("AI Connections is optional. Approved assistants can use your shared app information, including bank names and balances. Bank account/card numbers and connection credentials are excluded from AI tools. Receipt and profile-photo files stay on this device. Your exported backups follow your own storage settings.").font(.footnote)
             }
             Section {
                 if !resetApp { Button("Wipe My Bank Information", role: .destructive) { bankOnly = true; confirm = true }.disabled(busy || store.bankUpdating || store.gmail.busy) }
-                Button(resetApp ? "Reset App" : "Delete All My Money App Data", role: .destructive) { bankOnly = false; confirm = true }.disabled(busy || store.bankUpdating || store.gmail.busy)
-                if resetApp { Text("Forgets your saved Money App login, clears all local Money App accounts, ledgers, receipts, credentials, preferences and notifications, revokes saved bank connections, and returns to the login page. You will need to sign in again. Exported backups remain in Files. Your online Firebase account remains; you can sign in again to start a fresh local ledger.").font(.footnote) }
+                Button(resetApp ? "Reset App" : "Delete All My \(AppName.text) Data", role: .destructive) { bankOnly = false; confirm = true }.disabled(busy || store.bankUpdating || store.gmail.busy)
+                if resetApp { Text("Forgets your saved \(AppName.text) login, clears all local \(AppName.text) accounts, ledgers, receipts, credentials, preferences and notifications, revokes saved bank connections, and returns to the login page. You will need to sign in again. Exported backups remain in Files. Your online Firebase account remains; you can sign in again to start a fresh local ledger.").font(.footnote) }
                 if remoteAccessUnknown { Text("No connection credentials are saved. Deletion can remove device data, but cannot verify or revoke old remote bank access.").font(.footnote).foregroundStyle(Ink.warning) }
                 if busy { ProgressView("Revoking bank access and deleting data…") }
                 if let message { Text(message).font(.footnote) }
@@ -213,7 +248,7 @@ struct PrivacySettingsView: View {
         }.paperForm().navigationTitle(resetApp ? "Reset App" : "Privacy & Delete Data")
             .pullToRefresh(.settings)
             .onAppear { if resetApp { bankOnly = false } }
-            .confirmationDialog(remoteAccessUnknown ? "Delete device data? Old remote bank access cannot be revoked without connection settings." : bankOnly ? "Wipe bank data and revoke access?" : "Delete all Money App data and revoke bank access?", isPresented: $confirm, titleVisibility: .visible) {
+            .confirmationDialog(remoteAccessUnknown ? "Delete device data? Old remote bank access cannot be revoked without connection settings." : bankOnly ? "Wipe bank data and revoke access?" : "Delete all \(AppName.text) data and revoke bank access?", isPresented: $confirm, titleVisibility: .visible) {
                 Button("Save Backup, Then Delete", role: .destructive) {
                     do { document = ExportDocument(data: try store.completeBackup()); exporter = true }
                     catch { store.error = "Backup could not be prepared. No data has been deleted." }
@@ -221,7 +256,7 @@ struct PrivacySettingsView: View {
                 Button("Delete Without a Backup", role: .destructive) { Task { await erase() } }
                 Button("Cancel", role: .cancel) {}
             }
-            .fileExporter(isPresented: $exporter, document: document, contentType: .json, defaultFilename: "Money App-Before-Deletion.json") { result in
+            .fileExporter(isPresented: $exporter, document: document, contentType: .json, defaultFilename: "\(AppName.text)-Before-Deletion.json") { result in
                 if case .success = result { Task { await erase() } }
                 else { message = "Backup was not saved. No deletion was performed." }
             }
@@ -243,7 +278,7 @@ struct PrivacySettingsView: View {
                 try await AppReset.forgetLoginAndPreferences()
                 NotificationCenter.default.post(name: .resetToLogin, object: nil)
             }
-            message = unknown ? "Device data removed. Old remote bank access could not be verified or revoked; manage it with the bank/provider." : bankOnly ? "Bank information removed and saved connections revoked." : "Money App data deleted. Restore a saved backup if you return, then reconnect your bank."
+            message = unknown ? "Device data removed. Old remote bank access could not be verified or revoked; manage it with the bank/provider." : bankOnly ? "Bank information removed and saved connections revoked." : "\(AppName.text) data deleted. Restore a saved backup if you return, then reconnect your bank."
         } catch { message = "Deletion could not finish: " + error.localizedDescription + " Retry before assuming all data was removed." }
     }
 }
@@ -253,7 +288,7 @@ struct ArchiveSettingsView: View {
     var body: some View {
         let fixedMonths = (store.ledger.monthlyFixedExpenses ?? [:]).filter { $0.value.contains { $0.archivedAt != nil } }
         List {
-            Section { Text("Restore items you removed from Money App. Restoring a manual expense reapplies its balance deduction only while its original balance snapshot is still current.").font(.footnote) }
+            Section { Text("Restore items you removed from \(AppName.text). Restoring a manual expense reapplies its balance deduction only while its original balance snapshot is still current.").font(.footnote) }
             Section(caps: "Envelopes") {
                 ForEach(store.ledger.archivedItems?.envelopes ?? []) { item in
                     restoreRow(item.category.name) { _ = store.update { $0.restoreCategory(item.id) } }

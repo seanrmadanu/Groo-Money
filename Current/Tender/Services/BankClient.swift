@@ -3,6 +3,9 @@ import Security
 
 struct BankConfiguration: Codable, Sendable {
     private static var keychainService: String {
+        #if DEBUG && targetEnvironment(simulator)
+        if TestAccounts.isOn { return "com.sean.tender.bank.test-accounts" }
+        #endif
         #if DEBUG
         if ProcessInfo.processInfo.arguments.contains("--ui-testing") { return "com.sean.tender.bank.ui-tests" }
         #endif
@@ -81,6 +84,12 @@ struct BankClient {
             return try BankUITestTransport.call(route, method: method)
         }
         #endif
+        #if DEBUG && targetEnvironment(simulator)
+        if TestAccounts.isOn {
+            if let accountAuth, let accountScope { _ = try await accountAuth.bankConfiguration(expectedScope: accountScope) }
+            return try TestAccounts.bank(route, method: method)
+        }
+        #endif
         let configuration: BankConfiguration
         if let accountScope {
             guard let accountAuth else { throw BankError.message("Sign in again to connect your bank.") }
@@ -114,7 +123,7 @@ struct BankClient {
         if let accountScope, accountAuth?.storageKey != accountScope { throw BankError.message("Sign-in changed. Open Accounts again.") }
         guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode), data.count < 25_000_000 else {
             let code = (response as? HTTPURLResponse)?.statusCode
-            if code == 401 { throw BankError.message(accountScope == nil ? "The bridge access token was rejected. Check your saved configuration." : "The bank service couldn’t verify your Money App sign-in. Sign back into the same Money App account.") }
+            if code == 401 { throw BankError.message(accountScope == nil ? "The bridge access token was rejected. Check your saved configuration." : "The bank service couldn’t verify your \(AppName.text) sign-in. Sign back into the same \(AppName.text) account.") }
             if [400, 404, 409, 502, 503].contains(code ?? 0), let message = (try? JSONDecoder().decode([String: String].self, from: data))?["error"], message.count < 500 {
                 throw BankError.message(message)
             }

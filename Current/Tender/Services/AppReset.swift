@@ -8,6 +8,15 @@ import WebKit
 @MainActor
 enum AppReset {
     static func forgetLoginAndPreferences() async throws {
+        #if DEBUG && targetEnvironment(simulator)
+        if TestAccounts.isOn {
+            // Test accounts never touch the real login, ledgers or preferences.
+            SecItemDelete([kSecClass: kSecClassGenericPassword, kSecAttrService: "com.sean.tender.auth.test-accounts"] as CFDictionary)
+            try TestAccounts.eraseEverything()
+            UNUserNotificationCenter.current().removeAllPendingNotificationRequests()
+            return
+        }
+        #endif
         // Firebase session service. Only Tender-owned entries are removed.
         let result = SecItemDelete([
             kSecClass: kSecClassGenericPassword,

@@ -1,6 +1,7 @@
 import SwiftUI
 import Speech
 import AVFoundation
+import os
 
 @MainActor @Observable
 final class ShoppingSpeech {
@@ -123,6 +124,13 @@ final class ShoppingSpeech {
 // and immediately reopened. Engine and tap state are confined to this queue.
 enum SpeechHardware {
     static let queue = DispatchQueue(label: "com.sean.tender.speech", qos: .userInitiated)
+    private static let silentUntil = OSAllocatedUnfairLock(initialState: TimeInterval(0))
+    /// Replaces the next moment of microphone sound with silence.
+    static func silenceInput(for seconds: TimeInterval) {
+        let end = ProcessInfo.processInfo.systemUptime + seconds
+        silentUntil.withLock { $0 = max($0, end) }
+    }
+    static var inputIsSilenced: Bool { silentUntil.withLock { ProcessInfo.processInfo.systemUptime < $0 } }
 }
 
 private final class SpeechMicrophone: @unchecked Sendable {
@@ -136,6 +144,8 @@ private final class SpeechMicrophone: @unchecked Sendable {
                 do {
                     let session = AVAudioSession.sharedInstance()
                     try session.setCategory(.playAndRecord, mode: .measurement, options: .duckOthers)
+                    // iOS otherwise mutes haptics for as long as the microphone is on.
+                    try? session.setAllowHapticsAndSystemSoundsDuringRecording(true)
                     try session.setActive(true)
                     active = true
                     let request = SFSpeechAudioBufferRecognitionRequest()
@@ -151,6 +161,11 @@ private final class SpeechMicrophone: @unchecked Sendable {
                         throw CocoaError(.featureUnsupported)
                     }
                     node.installTap(onBus: 0, bufferSize: 1024, format: format) { buffer, _ in
+                        if SpeechHardware.inputIsSilenced {
+                            for channel in UnsafeMutableAudioBufferListPointer(buffer.mutableAudioBufferList) {
+                                if let samples = channel.mData { memset(samples, 0, Int(channel.mDataByteSize)) }
+                            }
+                        }
                         request.append(buffer)
                     }
                     self.engine = engine

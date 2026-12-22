@@ -40,10 +40,19 @@ final class TenderUITests: XCTestCase {
         XCTAssertLessThan(element.frame.maxY, app.buttons["open-voice"].frame.minY, "Still behind the bottom bar", file: file, line: line)
         element.tap()
     }
+    private var nova: XCUIElement { app.buttons["open-voice"] }
+    private func swipeNova(up distance: CGFloat, speed: XCUIGestureVelocity = .default) {
+        XCTAssertTrue(nova.waitForExistence(timeout: 5))
+        let start = nova.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -distance)), withVelocity: speed, thenHoldForDuration: 0.1)
+    }
+    private func waitForNova(_ value: String, file: StaticString = #filePath, line: UInt = #line) {
+        let seen = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", value), object: nova)
+        XCTAssertEqual(XCTWaiter.wait(for: [seen], timeout: 5), .completed, "Nova says \(String(describing: nova.value))", file: file, line: line)
+    }
     private func openNovaMessages() {
-        tap(app.buttons["open-voice"])
+        swipeNova(up: 70)
         XCTAssertTrue(app.staticTexts["nova-status"].waitForExistence(timeout: 5))
-        tap(app.buttons["nova-message-toggle"])
         XCTAssertTrue(app.navigationBars["Nova"].waitForExistence(timeout: 5))
     }
     private func openShoppingFromQuickAccess() {
@@ -108,7 +117,7 @@ final class TenderUITests: XCTestCase {
         XCTAssertTrue(app.buttons["account-\(name)"].waitForExistence(timeout: 5))
     }
     private func saveScreen(_ name: String) {
-        let attachment = XCTAttachment(screenshot: app.screenshot())
+        let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
         attachment.name = name; attachment.lifetime = .keepAlways
         add(attachment)
     }
@@ -264,47 +273,74 @@ final class TenderUITests: XCTestCase {
         app.launch()
         XCTAssertTrue(dock.waitForExistence(timeout: 10))
         let setup = app.buttons["setup-quick-access"]
-        let bar = app.otherElements["nova-inline-status"]
-        for bottom in [dock, bar] {
-            XCTAssertTrue(bottom.waitForExistence(timeout: 5))
+        let bottom = dock
+        for expected in ["Off", "On, listening"] {
+            waitForNova(expected)
             for _ in 0..<8 {
                 if setup.isHittable && setup.frame.maxY + 28 <= bottom.frame.minY { break }
                 app.swipeUp()
             }
             XCTAssertTrue(setup.isHittable)
             XCTAssertGreaterThanOrEqual(bottom.frame.minY - setup.frame.maxY, 28)
-            if dock.exists { tap(app.buttons["open-voice"]) }
+            nova.tap()
         }
-        XCTAssertFalse(dock.exists)
-        tap(app.buttons["nova-close"])
-        XCTAssertTrue(dock.waitForExistence(timeout: 5))
+        waitForNova("Off")
     }
 
-    func testNovaInlineVoiceDockRestoresBudgetTab() {
+    func testNovaTapTurnsVoiceOnAndOffWithoutLeavingTheTab() {
         tap(dock.buttons["Budgets"])
         XCTAssertTrue(app.navigationBars["Budgets"].waitForExistence(timeout: 5))
-        tap(app.buttons["open-voice"])
-        XCTAssertTrue(app.staticTexts["Nova is listening"].waitForExistence(timeout: 5))
+        waitForNova("Off")
+        nova.tap(); waitForNova("On, listening")
         XCTAssertFalse(app.navigationBars["Nova"].exists)
-        XCTAssertFalse(dock.exists)
-        XCTAssertTrue(app.navigationBars["Budgets"].exists)
-        XCTAssertTrue(app.buttons["nova-capture-toggle"].exists)
-        XCTAssertTrue(app.buttons["nova-message-toggle"].exists)
-        XCTAssertTrue(app.buttons["nova-close"].exists)
-        saveScreen("Nova voice mode on Budgets")
-        tap(app.buttons["nova-message-toggle"])
-        XCTAssertTrue(app.navigationBars["Nova"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.descendants(matching: .any)["voice-transcript"].exists)
-        // Muting lives on the chat page and the reply card; the bar itself has only Nova, Message and Close.
-        tap(app.buttons["Mute replies"])
-        XCTAssertTrue(app.buttons["Unmute replies"].exists)
-        // Closing the chat page returns to the app with Nova still on.
-        tap(app.buttons["nova-chat-close"])
-        XCTAssertTrue(app.navigationBars["Budgets"].waitForExistence(timeout: 5))
-        XCTAssertFalse(dock.exists)
-        tap(app.buttons["nova-close"])
         XCTAssertTrue(dock.buttons["Budgets"].isSelected)
-        XCTAssertFalse(app.buttons["nova-close"].exists)
+        for name in ["Home", "Budgets", "Groceries", "Activity"] { XCTAssertTrue(dock.buttons[name].isHittable, name) }
+        saveScreen("Nova listening in the menu bar")
+        nova.tap(); waitForNova("Off")
+        XCTAssertTrue(app.navigationBars["Budgets"].exists)
+    }
+    func testTabsWorkWhileNovaIsOn() {
+        nova.tap(); waitForNova("On, listening")
+        for name in ["Budgets", "Groceries", "Activity", "Home"] {
+            dock.buttons[name].tap()
+            XCTAssertTrue(dock.buttons[name].isSelected, name); waitForNova("On, listening")
+        }
+        nova.tap(); waitForNova("Off")
+        XCTAssertTrue(dock.buttons["Home"].isSelected)
+    }
+    func testSwipingUpOnNovaOpensChatAndClosingRestoresNova() {
+        tap(dock.buttons["Budgets"])
+        swipeNova(up: 70)
+        XCTAssertTrue(app.navigationBars["Nova"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Ready"].exists, "A swipe must not also turn voice on.")
+        saveScreen("Nova chat from a swipe")
+        tap(app.buttons["Mute replies"].exists ? app.buttons["Mute replies"] : app.buttons["Unmute replies"])
+        tap(app.buttons["nova-chat-close"])
+        XCTAssertTrue(app.navigationBars["Nova"].waitForNonExistence(timeout: 5))
+        waitForNova("Off")
+        XCTAssertTrue(dock.buttons["Budgets"].isSelected)
+        // With voice on, the same request carries on in the chat and after it.
+        nova.tap(); waitForNova("On, listening")
+        swipeNova(up: 70)
+        XCTAssertTrue(app.staticTexts["Listening"].waitForExistence(timeout: 5))
+        tap(app.buttons["nova-chat-close"])
+        XCTAssertTrue(app.navigationBars["Nova"].waitForNonExistence(timeout: 5))
+        waitForNova("On, listening")
+        nova.tap(); waitForNova("Off")
+    }
+    func testAShortSwipeOnNovaSpringsBack() {
+        let place = nova.frame
+        swipeNova(up: 26, speed: .slow)
+        XCTAssertFalse(app.navigationBars["Nova"].waitForExistence(timeout: 1))
+        waitForNova("Off")
+        XCTAssertEqual(nova.frame, place)
+    }
+    func testHoldingNovaOffersChat() {
+        nova.press(forDuration: 0.9)
+        let open = app.buttons["Open chat"].firstMatch
+        XCTAssertTrue(open.waitForExistence(timeout: 5)); open.tap()
+        XCTAssertTrue(app.navigationBars["Nova"].waitForExistence(timeout: 5))
+        tap(app.buttons["nova-chat-close"]); waitForNova("Off")
     }
 
     func testNovaWakeShowsListeningAndCloses() {
@@ -335,7 +371,6 @@ final class TenderUITests: XCTestCase {
         tap(app.buttons["voice-save"])
         XCTAssertTrue(app.staticTexts["voice-feedback"].waitForExistence(timeout: 5))
         tap(app.buttons["nova-chat-close"])
-        tap(app.buttons["nova-close"])
         dock.buttons["Groceries"].tap()
         XCTAssertTrue(app.staticTexts["oat milks"].waitForExistence(timeout: 5))
     }
@@ -408,7 +443,6 @@ final class TenderUITests: XCTestCase {
         XCTAssertFalse(app.buttons["voice-save"].exists)
         XCTAssertTrue(app.staticTexts["voice-feedback"].waitForExistence(timeout: 5))
         tap(app.buttons["nova-chat-close"])
-        tap(app.buttons["nova-close"])
         dock.buttons["Groceries"].tap()
         XCTAssertFalse(app.staticTexts["oat milks"].exists)
     }
@@ -461,7 +495,7 @@ final class TenderUITests: XCTestCase {
         app.launchArguments = ["--ui-testing"]
         app.launch()
         tap(app.buttons["explore-tender"])
-        XCTAssertTrue(app.navigationBars["Explore Money App"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.navigationBars["Explore Groo Money"].waitForExistence(timeout: 5))
         tap(app.buttons["open-shopping"])
         XCTAssertTrue(app.navigationBars["Shopping Mode"].waitForExistence(timeout: 5))
     }
@@ -1090,9 +1124,9 @@ final class TenderUITests: XCTestCase {
         XCTAssertGreaterThanOrEqual(orb.frame.height, 44)
         saveScreen("Home with Nova orb")
         tap(orb)
-        XCTAssertTrue(app.staticTexts["Nova is listening"].waitForExistence(timeout: 5))
+        waitForNova("On, listening")
         XCTAssertFalse(app.navigationBars["Nova"].exists)
-        tap(app.buttons["nova-close"])
+        nova.tap(); waitForNova("Off")
         XCTAssertTrue(dock.buttons["Home"].waitForExistence(timeout: 5))
     }
     func testCameraDeniedIsHandledOnlyWhenCameraIsUsed() {
@@ -1315,7 +1349,13 @@ final class TenderUITests: XCTestCase {
 
     private func proposeOatMilk() {
         openNovaMessages()
-        tap(app.buttons["Add two oat milks to groceries"]); tap(app.buttons["voice-review"])
+        let suggestion = app.buttons["Add two oat milks to groceries"]
+        if suggestion.waitForExistence(timeout: 1) { tap(suggestion) }
+        else { // The chat keeps its history, so later requests are typed.
+            let composer = app.descendants(matching: .any)["voice-transcript"]
+            tap(composer); composer.typeText("Add two oat milks to groceries")
+        }
+        tap(app.buttons["voice-review"])
         XCTAssertTrue(app.buttons["voice-save"].waitForExistence(timeout: 5))
         tap(app.buttons["nova-chat-close"])
         XCTAssertTrue(app.navigationBars["Nova"].waitForNonExistence(timeout: 5))
@@ -1327,7 +1367,6 @@ final class TenderUITests: XCTestCase {
         let save = app.buttons["voice-save"]
         XCTAssertEqual(save.label, "Save"); XCTAssertGreaterThanOrEqual(save.frame.height, 44)
         save.doubleTap()
-        tap(app.buttons["nova-close"])
         XCTAssertTrue(app.staticTexts["oat milks"].waitForExistence(timeout: 5))
         XCTAssertEqual(app.staticTexts.matching(identifier: "oat milks").count, 1)
     }
@@ -1336,10 +1375,11 @@ final class TenderUITests: XCTestCase {
         proposeOatMilk()
         tap(app.buttons["voice-dont-save"])
         XCTAssertTrue(app.buttons["voice-save"].waitForNonExistence(timeout: 5))
-        tap(app.buttons["nova-close"])
         proposeOatMilk()
-        // Closing Nova with a change still waiting must not save it.
-        tap(app.buttons["nova-close"])
+        // Turning Nova off with a change still waiting must not save it.
+        nova.tap(); waitForNova("On, check this")
+        nova.tap(); waitForNova("Off")
+        XCTAssertTrue(app.buttons["voice-save"].waitForNonExistence(timeout: 5))
         XCTAssertTrue(dock.buttons["Groceries"].waitForExistence(timeout: 5))
         XCTAssertFalse(app.staticTexts["oat milks"].exists)
         restart(); dock.buttons["Groceries"].tap()
@@ -1398,5 +1438,211 @@ final class TenderUITests: XCTestCase {
         let saved = app.staticTexts["Available balance, $75.00"].waitForExistence(timeout: 5)
         XCTAssertTrue(saved || app.staticTexts["Available balance, $100.00"].exists)
         XCTAssertEqual(app.staticTexts["Purchases (1)"].exists, saved)
+    }
+
+    // MARK: Signing in and out, with made-up people and no real service
+
+    private func openTestAccounts(_ options: String...) {
+        app.terminate(); app.launchArguments = ["--test-accounts"] + options; app.launch()
+    }
+    private func signIn(_ name: String) {
+        tap(app.buttons["Sign in as " + name + " Test"])
+        XCTAssertTrue(app.buttons["Record Purchase"].waitForExistence(timeout: 15))
+    }
+    private func text(containing value: String) -> XCUIElement {
+        app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", value)).firstMatch
+    }
+    private func signOut(_ choice: String = "Sign Out") {
+        openSettings()
+        tap(app.buttons["sign-out"])
+        let sheetButton = app.sheets.buttons[choice].firstMatch
+        let button = sheetButton.waitForExistence(timeout: 3) ? sheetButton : app.buttons.matching(NSPredicate(format: "label == %@ AND identifier != %@", choice, "sign-out")).firstMatch
+        XCTAssertTrue(button.waitForExistence(timeout: 3)); button.tap()
+    }
+    private var welcome: XCUIElement { app.buttons["Continue with email"] }
+
+    func testSwitchingAccountsNeverShowsTheOtherPersonsData() {
+        openTestAccounts("--test-accounts-reset")
+        XCTAssertTrue(welcome.waitForExistence(timeout: 10))
+        XCTAssertFalse(app.buttons["Continue with Apple"].exists)
+        XCTAssertFalse(app.buttons["Continue with phone"].exists)
+        signIn("Avery")
+        XCTAssertTrue(text(containing: "$2,400.00").waitForExistence(timeout: 5))
+        XCTAssertTrue(text(containing: "Avery’s Bakery").exists)
+        openSettings()
+        tap(app.buttons["Bank Updates & Reminders"]); tap(app.buttons["Enable Notifications"])
+        let allow = XCUIApplication(bundleIdentifier: "com.apple.springboard").buttons["Allow"]
+        if allow.waitForExistence(timeout: 4) { allow.tap() }
+        app.navigationBars.buttons.firstMatch.tap()
+        // The reminder is really scheduled, so finding none after sign-out means something.
+        let waiting = app.staticTexts["test-waiting"]
+        XCTAssertTrue(waiting.waitForExistence(timeout: 5))
+        expectation(for: NSPredicate(format: "label CONTAINS %@", "1 reminders"), evaluatedWith: waiting); waitForExpectations(timeout: 8)
+        signOut()
+        XCTAssertTrue(welcome.waitForExistence(timeout: 5))
+        expectation(for: NSPredicate(format: "label CONTAINS %@", "0 reminders, 0 requests"), evaluatedWith: app.staticTexts["test-waiting"]); waitForExpectations(timeout: 5)
+
+        signIn("Jordan")
+        XCTAssertTrue(text(containing: "$310.55").waitForExistence(timeout: 5))
+        XCTAssertFalse(text(containing: "Avery").exists)
+        dock.buttons["Groceries"].tap(); tap(app.buttons["Next day"])
+        XCTAssertTrue(text(containing: "Jordan’s juice").waitForExistence(timeout: 5))
+        XCTAssertFalse(text(containing: "Avery").exists)
+        dock.buttons["Activity"].tap()
+        XCTAssertFalse(text(containing: "Avery").waitForExistence(timeout: 1))
+        signOut()
+        XCTAssertTrue(welcome.waitForExistence(timeout: 5))
+        signIn("Avery")
+        XCTAssertTrue(text(containing: "Avery’s Bakery").waitForExistence(timeout: 5))
+        XCTAssertFalse(text(containing: "Jordan").exists)
+    }
+    func testRelaunchKeepsThePersonSignedInAndSignOutLasts() {
+        openTestAccounts("--test-accounts-reset"); signIn("Jordan")
+        openTestAccounts()
+        XCTAssertTrue(app.buttons["Record Purchase"].waitForExistence(timeout: 10))
+        XCTAssertTrue(text(containing: "$310.55").exists)
+        signOut(); XCTAssertTrue(welcome.waitForExistence(timeout: 5))
+        openTestAccounts()
+        XCTAssertTrue(welcome.waitForExistence(timeout: 10))
+        XCTAssertFalse(app.buttons["Record Purchase"].exists)
+    }
+    func testSignInErrorsSayWhatWentWrongAndDontLinger() {
+        openTestAccounts("--test-accounts-reset"); tap(welcome)
+        enter("Email", "avery@example.invalid")
+        tap(app.secureTextFields["Password"]); app.secureTextFields["Password"].typeText("not-the-password")
+        tap(app.buttons["email-auth-submit"])
+        let message = app.staticTexts["sign-in-message"]
+        XCTAssertTrue(message.waitForExistence(timeout: 5)); XCTAssertTrue(message.label.contains("don’t match"))
+        tap(app.buttons["Forgot Password?"])
+        expectation(for: NSPredicate(format: "label CONTAINS %@", "reset link"), evaluatedWith: message); waitForExpectations(timeout: 5)
+        tap(app.buttons["Close"])
+        XCTAssertTrue(welcome.waitForExistence(timeout: 5))
+        XCTAssertTrue(message.waitForNonExistence(timeout: 3), "An old message carried over to the welcome page.")
+        openTestAccounts("--test-accounts-offline")
+        tap(app.buttons["Sign in as Avery Test"])
+        XCTAssertTrue(message.waitForExistence(timeout: 5)); XCTAssertTrue(message.label.contains("offline"))
+        XCTAssertFalse(app.buttons["Record Purchase"].exists)
+    }
+    func testExpiredSignInKeepsTheLedgerOpenAndCanBeRenewed() {
+        openTestAccounts("--test-accounts-reset"); signIn("Avery")
+        openTestAccounts("--test-accounts-expired")
+        XCTAssertTrue(app.buttons["sign-in-again"].waitForExistence(timeout: 15))
+        XCTAssertTrue(text(containing: "$2,400.00").exists)
+        tap(app.buttons["sign-in-again"])
+        XCTAssertEqual(app.textFields["Email"].value as? String, "avery@example.invalid")
+        tap(app.secureTextFields["Password"]); app.secureTextFields["Password"].typeText("avery-test-only")
+        tap(app.buttons["email-auth-submit"])
+        XCTAssertTrue(app.buttons["sign-in-again"].waitForNonExistence(timeout: 8))
+        XCTAssertTrue(text(containing: "$2,400.00").waitForExistence(timeout: 5))
+    }
+    func testSignOutWarnsBeforeLeavingUnsyncedChanges() {
+        openTestAccounts("--test-accounts-reset"); signIn("Avery")
+        openSettings(); tap(app.buttons["ai-connections-settings"])
+        let enable = app.buttons["ai-enable"]
+        expectation(for: NSPredicate(format: "enabled == true"), evaluatedWith: enable); waitForExpectations(timeout: 8)
+        tap(enable); tap(app.buttons.matching(identifier: "ai-confirm-enable").firstMatch)
+        XCTAssertTrue(app.staticTexts["Cloud sync is on"].waitForExistence(timeout: 8))
+        openTestAccounts("--test-accounts-offline")
+        XCTAssertTrue(app.buttons["Record Purchase"].waitForExistence(timeout: 15))
+        dock.buttons["Groceries"].tap(); enter("Quick add, e.g. Bread", "Unsynced bread"); tap(app.buttons["Add item"])
+        signOut("Sync, Then Sign Out")
+        XCTAssertTrue(app.staticTexts["sign-out-sync-failed"].waitForExistence(timeout: 10))
+        XCTAssertFalse(welcome.exists)
+        openTestAccounts()
+        XCTAssertTrue(app.buttons["Record Purchase"].waitForExistence(timeout: 15))
+        signOut(); XCTAssertTrue(welcome.waitForExistence(timeout: 5))
+        signIn("Avery"); dock.buttons["Groceries"].tap()
+        XCTAssertTrue(text(containing: "Unsynced bread").waitForExistence(timeout: 5))
+    }
+
+    // MARK: Turning the phone
+
+    /// The page must be exactly as wide as the phone, never wider with its sides cut off.
+    private func homeFitsTheScreen(_ when: String, file: StaticString = #filePath, line: UInt = #line) {
+        let width = app.windows.firstMatch.frame.width
+        for item in [app.buttons["Record Purchase"], app.buttons["Settings"], app.buttons["wallet-reveal"], app.staticTexts["ACCOUNTS"]] {
+            XCTAssertTrue(item.waitForExistence(timeout: 5), "\(item) \(when)", file: file, line: line)
+            XCTAssertGreaterThanOrEqual(item.frame.minX, 0, "\(item) \(when)", file: file, line: line)
+            XCTAssertLessThanOrEqual(item.frame.maxX, width, "\(item) \(when)", file: file, line: line)
+        }
+        XCTAssertGreaterThanOrEqual(app.staticTexts["ACCOUNTS"].frame.minX, 15, when, file: file, line: line)
+    }
+    private func turn(_ orientation: UIDeviceOrientation) {
+        XCUIDevice.shared.orientation = orientation
+        let wide = orientation.isLandscape
+        expectation(for: NSPredicate { [app] _, _ in let f = app!.windows.firstMatch.frame; return (f.width > f.height) == wide }, evaluatedWith: nil)
+        waitForExpectations(timeout: 8)
+        Thread.sleep(forTimeInterval: 0.6)
+    }
+    func testHomeFitsTheScreenAfterTurningThePhone() {
+        addTeardownBlock { @MainActor in XCUIDevice.shared.orientation = .portrait }
+        app.terminate(); app.launchArguments = ["--ui-testing", "--sample-ledger"]; app.launch()
+        homeFitsTheScreen("at first")
+        turn(.landscapeLeft); turn(.portrait); homeFitsTheScreen("after landscape left")
+        tap(app.buttons["wallet-reveal"])
+        turn(.landscapeRight); turn(.portrait); homeFitsTheScreen("after landscape right with the card revealed")
+        saveScreen("Home after turning the phone")
+    }
+    /// Every label and control on screen must lie inside the screen's width.
+    private func nothingIsCutOff(_ screen: String, file: StaticString = #filePath, line: UInt = #line) {
+        let width = app.windows.firstMatch.frame.width, height = app.windows.firstMatch.frame.height
+        guard let root = try? app.snapshot() else { return XCTFail("No snapshot of " + screen, file: file, line: line) }
+        var cut: [String] = []
+        func visit(_ item: any XCUIElementSnapshot) {
+            let f = item.frame
+            if [.staticText, .button, .textField, .image, .switch].contains(item.elementType), !item.label.isEmpty, item.label != "Emoji", // iOS draws this key past its own edge.
+               f.width > 0, f.maxY > 0, f.minY < height, f.maxX > 0, f.minX < width, f.minX < -1 || f.maxX > width + 1 {
+                cut.append("\(item.label.prefix(40)) \(Int(f.minX))...\(Int(f.maxX))")
+            }
+            item.children.forEach(visit)
+        }
+        visit(root)
+        XCTAssertTrue(cut.isEmpty, "\(screen) (\(Int(width)) pt): \(cut.prefix(6))", file: file, line: line)
+    }
+    private func turnAround(_ screen: String) {
+        for (side, name) in [(UIDeviceOrientation.landscapeLeft, "left"), (.landscapeRight, "right")] {
+            turn(side); nothingIsCutOff(screen + " landscape " + name)
+            if name == "left" { saveScreen(screen + " landscape") }
+            turn(.portrait); nothingIsCutOff(screen + " back in portrait from " + name)
+        }
+        saveScreen(screen + " after turning")
+    }
+    private func openSample() {
+        continueAfterFailure = true
+        addTeardownBlock { @MainActor in XCUIDevice.shared.orientation = .portrait }
+        app.terminate(); app.launchArguments = ["--ui-testing", "--sample-ledger"]; app.launch()
+        XCTAssertTrue(app.buttons["Record Purchase"].waitForExistence(timeout: 10))
+    }
+    func testTabsFitAfterTurningThePhone() {
+        openSample()
+        turnAround("Home")
+        for name in ["Budgets", "Groceries", "Activity"] { dock.buttons[name].tap(); turnAround(name) }
+        openSettings(); turnAround("Settings")
+    }
+    func testOtherScreensFitAfterTurningThePhone() {
+        openSample()
+        nova.tap(); waitForNova("On, listening"); turnAround("Nova listening"); nova.tap()
+        openNovaMessages(); turnAround("Nova chat")
+        tap(app.descendants(matching: .any)["voice-transcript"]); turnAround("Nova chat with keyboard")
+        turn(.landscapeLeft)
+        XCTAssertLessThanOrEqual(app.descendants(matching: .any)["voice-transcript"].frame.maxY, app.keyboards.firstMatch.frame.minY + 1, "The keyboard covers what is typed")
+        XCTAssertFalse(app.staticTexts["nova-status"].exists, "The status row leaves no room to type on its side.")
+        turn(.portrait)
+        tap(app.buttons["nova-chat-close"])
+        XCTAssertTrue(app.navigationBars["Nova"].waitForNonExistence(timeout: 5))
+        tap(app.buttons["Record Purchase"]); XCTAssertTrue(app.textFields.firstMatch.waitForExistence(timeout: 5))
+        tap(app.textFields.firstMatch); turnAround("Record Purchase with keyboard")
+        app.terminate(); app.launchArguments = ["--ui-testing", "--sample-ledger"]; app.launch()
+        openShoppingFromQuickAccess(); turnAround("Shopping Mode")
+        app.terminate(); app.launchArguments = ["--test-accounts", "--test-accounts-reset"]; app.launch()
+        XCTAssertTrue(welcome.waitForExistence(timeout: 10)); turnAround("Welcome")
+        tap(welcome); tap(app.textFields["Email"]); turnAround("Email sign-in with keyboard")
+    }
+    func testStartingInLandscapeThenTurningFits() {
+        openSample(); app.terminate()
+        XCUIDevice.shared.orientation = .landscapeLeft
+        app.launch(); XCTAssertTrue(dock.waitForExistence(timeout: 10)); Thread.sleep(forTimeInterval: 1)
+        nothingIsCutOff("Home started in landscape"); saveScreen("Home started in landscape")
+        turn(.portrait); homeFitsTheScreen("after starting in landscape"); nothingIsCutOff("Home after starting in landscape")
     }
 }

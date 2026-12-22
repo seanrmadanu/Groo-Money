@@ -139,7 +139,7 @@ private enum Sky {
 struct PaperGrain: View {
     var opacity = 0.4
     var body: some View {
-        Image("PaperGrain").resizable(resizingMode: .tile).opacity(opacity)
+        Image(decorative: "PaperGrain").resizable(resizingMode: .tile).opacity(opacity)
             .allowsHitTesting(false).accessibilityHidden(true)
     }
 }

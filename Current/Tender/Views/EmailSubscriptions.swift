@@ -44,12 +44,12 @@ struct EmailSubscriptionsView: View {
                     }
                 }
             }
-            Section { Text("Email content can be wrong or misleading. Sender names are not proof of identity. Review dates, prices and service names before confirming. Money App does not open email links, send mail, or cancel services for you. Disconnect stops this device's access; your Google Account lets you revoke the grant entirely.").font(.footnote) }
+            Section { Text("Email content can be wrong or misleading. Sender names are not proof of identity. Review dates, prices and service names before confirming. \(AppName.text) does not open email links, send mail, or cancel services for you. Disconnect stops this device's access; your Google Account lets you revoke the grant entirely.").font(.footnote) }
         }.paperForm().navigationTitle("Subscription Emails")
             .pullToRefresh(.subscriptionEmails)
             .confirmationDialog("Allow optional Gmail scanning?", isPresented: $consent, titleVisibility: .visible) {
                 Button("Continue to Google") { Task { await store.gmail.connect(store: store) } }
-            } message: { Text("Google's read-only permission can read your mailbox, not only receipts. Money App searches up to 500 matching messages from the last year per address, parses them on this iPhone, and saves only review details—not full bodies or attachments. Details are included in backups you explicitly export. Each address connects separately.") }
+            } message: { Text("Google's read-only permission can read your mailbox, not only receipts. \(AppName.text) searches up to 500 matching messages from the last year per address, parses them on this iPhone, and saves only review details—not full bodies or attachments. Details are included in backups you explicitly export. Each address connects separately.") }
             .confirmationDialog("Disconnect this address?", isPresented: Binding(get: { disconnect != nil }, set: { if !$0 { disconnect = nil } }), titleVisibility: .visible) {
                 Button("Disconnect", role: .destructive) { if let email = disconnect { store.gmail.disconnect(email, store: store) }; disconnect = nil }
             } message: { Text("Pending email suggestions for this address are removed. Confirmed subscriptions and their source labels stay.") }
@@ -102,7 +102,7 @@ struct ReviewSubscriptionEmail: View {
                     Picker("Billing frequency", selection: $cycle) { ForEach(BillingCycle.allCases, id: \.self) { Text($0.rawValue).tag($0) } }
                     Toggle(email.kind == "trial" ? "Remind me 3 days before" : "Remind me 1 day before", isOn: $remind)
                     Text("Unknown prices and dates need your review. Saving updates the subscription only; it does not record a payment. Trials without a known price are excluded from estimated costs.").font(.caption)
-                } else { Text("Confirming stops Money App's reminders. It does not cancel anything with the provider.") }
+                } else { Text("Confirming stops \(AppName.text)'s reminders. It does not cancel anything with the provider.") }
                 Button(email.kind == "cancellation" ? "Confirm Cancellation" : "Confirm Subscription") { Task { await confirm() } }
                     .disabled(saving || (email.kind == "cancellation" ? match == nil : name.trimmingCharacters(in: .whitespaces).isEmpty || !dateConfirmed || !((Money.cents(amount) ?? 0) > 0 || (email.kind == "trial" && amount.isEmpty))))
                 Button("Ignore Notice") { finish() }.disabled(saving)

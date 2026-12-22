@@ -36,6 +36,13 @@ struct AIConnectionsClient {
         }
         #endif
         guard !authenticated || (accountScope != nil && auth?.storageKey == accountScope) else { throw BankError.message("Sign in again to connect an AI assistant.") }
+        #if DEBUG && targetEnvironment(simulator)
+        if TestAccounts.isOn {
+            var token: String?
+            if authenticated, let auth, let accountScope { token = try await auth.bankConfiguration(expectedScope: accountScope).token }
+            return try TestAccounts.cloud(path, method: method, body: body, token: token)
+        }
+        #endif
         var request = URLRequest(url: URL(string: Self.server)!.appending(path: path))
         request.httpMethod = method; request.timeoutInterval = 25
         request.setValue("application/json", forHTTPHeaderField: "Content-Type"); request.httpBody = body

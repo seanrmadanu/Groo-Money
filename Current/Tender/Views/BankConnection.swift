@@ -21,7 +21,7 @@ struct BankConnectionView: View {
             VStack(alignment: .leading, spacing: 24) {
                 Image(systemName: "building.columns").font(.largeTitle).foregroundStyle(Ink.green)
                 Text(itemID == nil ? "Import your bank account" : "Reconnect your bank").font(.system(.title, design: .serif))
-                Text("Securely sign in through Plaid. Money App imports your accounts and keeps balances and bank activity updated automatically.")
+                Text("Securely sign in through Plaid. \(AppName.text) imports your accounts and keeps balances and bank activity updated automatically.")
                 if working || checking { ProgressView(connected ? "Importing bank information…" : "Connecting securely…") }
                 if store.bankIsOffline {
                     Label("You’re offline. Connect to the internet to import your bank account.", systemImage: "wifi.slash")
@@ -61,7 +61,7 @@ struct BankConnectionView: View {
         working = true; message = nil
         do {
             guard !store.bankIsOffline else { throw BankError.offline }
-            guard let client = store.bankClient else { throw BankError.message("Bank import is unavailable. Sign in to your Money App account and try again.") }
+            guard let client = store.bankClient else { throw BankError.message("Bank import is unavailable. Sign in to your \(AppName.text) account and try again.") }
             if connected { working = false; await importAccounts(); return }
             var body = ["presentation": inAppEnabled ? "inApp" : "appReturn"]
             if let itemID { body["itemID"] = itemID }
@@ -118,7 +118,7 @@ struct BankConnectionView: View {
         let success = await store.refreshBank(force: true, finishingImport: true)
         guard !Task.isCancelled else { return }
         if success { dismiss() }
-        else { message = store.bankIsOffline ? "You’re offline. Your bank is connected; information will update when the internet returns." : store.bankMessage ?? "Your bank is connected. Information couldn’t update yet; Money App will retry automatically." }
+        else { message = store.bankIsOffline ? "You’re offline. Your bank is connected; information will update when the internet returns." : store.bankMessage ?? "Your bank is connected. Information couldn’t update yet; \(AppName.text) will retry automatically." }
     }
 }
 

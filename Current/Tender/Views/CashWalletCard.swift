@@ -15,7 +15,7 @@ struct CashWalletCard: View {
                 if reverse {
                     VStack(spacing: 5) {
                         Image(systemName: "seal").font(.system(size: 38, weight: .light))
-                        Text("tender").font(.system(.title3, design: .serif)).tracking(4)
+                        Text(AppName.text).font(.system(.title3, design: .serif)).tracking(1)
                     }.foregroundStyle(ink)
                 } else {
                     VStack(spacing: 8) {

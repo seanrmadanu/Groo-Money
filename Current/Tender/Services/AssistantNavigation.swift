@@ -36,7 +36,7 @@ enum AssistantNavigation {
         // The model sees only the current request. Its result can suggest a screen,
         // and the caller shows that suggestion before navigating.
         let session = LanguageModelSession(model: model, instructions: """
-            Suggest one Tender screen only when it clearly relates to the user's request.
+            Suggest one app screen only when it clearly relates to the user's request.
             Home is the wallet. Budgets shows allocations. Groceries is the saved list.
             Activity shows spending summaries. Bank transactions shows imported activity.
             Shopping mode checks a planned purchase against the budget.

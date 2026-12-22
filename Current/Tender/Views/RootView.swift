@@ -10,10 +10,9 @@ struct RootView: View {
     @State private var sheet: SheetRoute?
     @State private var voiceInput: TenderVoiceRequest.Input?
     @State private var novaWake: TenderVoiceRequest.Input?
-    @State private var embeddedNova: TenderVoiceRequest.Input?
-    @State private var novaMessagesPresented = false
+    @State private var nova = NovaControl()
     @State private var dockHeight: CGFloat = 76
-    private var showsMenu: Bool { embeddedNova == nil && (tab != 1 || !budgetEditing) }
+    private var showsMenu: Bool { !nova.idle || tab != 1 || !budgetEditing }
     @State private var voiceRequest = TenderVoiceRequest.shared
     @State private var settingsPath: [SettingsRoute] = []
     @State private var settingsRootID = UUID()
@@ -41,30 +40,27 @@ struct RootView: View {
             }
             // The dock floats over full-height pages. Only the scrollable
             // content needs extra room at its end.
-            .environment(\.floatingDockHeight, showsMenu || embeddedNova != nil ? dockHeight : 0)
+            .environment(\.floatingDockHeight, showsMenu ? dockHeight : 0)
             .environment(\.settingsShortcut, SettingsShortcut(avatar: settingsAvatar) { tab = 4 })
-            if let embeddedNova {
-                VoiceModeView(
-                    initialRequest: embeddedNova,
-                    onHome: { closeNova(); tab = 0 },
-                    embeddedMessages: $novaMessagesPresented,
-                    onBarHeight: { dockHeight = $0 },
-                    closeInline: closeNova
-                )
-                .zIndex(1)
-                .transition(.barSwap(reduceMotion: reduceMotion))
-            } else if showsMenu {
-                MoneyDock(tab: $tab, nova: activateNova)
-                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { dockHeight = $0 }
-                    .accessibilityElement(children: .contain)
-                    .accessibilityIdentifier("money-dock")
-                    .transition(.barSwap(reduceMotion: reduceMotion))
+            VStack(spacing: 0) {
+                // Always here, so turning voice off keeps the conversation. It draws only Nova's card and chat page.
+                VoiceModeView(onHome: { nova.on = false; nova.chat = false; tab = 0 }, nova: nova)
+                if showsMenu {
+                    MoneyDock(tab: $tab, nova: nova)
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { dockHeight = $0 }
+                        .accessibilityElement(children: .contain)
+                        .accessibilityIdentifier("money-dock")
+                        .transition(reduceMotion ? .identity : .opacity.animation(.easeOut(duration: 0.2)))
+                }
             }
         }
         .background { PaperBackground() }
         // Every color in the app follows this, so greens turn blue while Nova is on.
-        .environment(\.paletteMood, embeddedNova == nil ? .green : .sea)
-        .animation(reduceMotion ? nil : .easeInOut(duration: 0.9), value: embeddedNova == nil)
+        .environment(\.paletteMood, nova.on ? .sea : .green)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.45), value: nova.on)
+        .onChange(of: nova.idle) { _, idle in
+            if idle { openVoiceIfNeeded(); openShoppingIfNeeded(); openQuickActionsIfNeeded(); openAssistantScreenIfNeeded() }
+        }
         .task(id: store.ledger.profilePhoto?.croppedImage) {
             settingsAvatar = store.ledger.profilePhoto.flatMap { photo in
                 ProfilePhotoProcessing.tabIcon(at: store.attachmentURL(photo.croppedImage))
@@ -149,20 +145,8 @@ struct RootView: View {
             }
         }
     }
-    private func activateNova() {
-        guard embeddedNova == nil else { return }
-        novaMessagesPresented = false
-        embeddedNova = TenderVoiceRequest.Input(text: "", startsListening: true)
-    }
-
-    private func closeNova() {
-        novaMessagesPresented = false
-        embeddedNova = nil
-        openVoiceIfNeeded(); openShoppingIfNeeded(); openQuickActionsIfNeeded(); openAssistantScreenIfNeeded()
-    }
-
     private func openVoiceIfNeeded() {
-        guard phase == .active, sheet == nil, embeddedNova == nil,
+        guard phase == .active, sheet == nil, nova.idle,
               novaWake == nil || voiceRequest.pending?.startsListening == true,
               let input = voiceRequest.take() else { return }
         if input.startsListening {
@@ -173,11 +157,11 @@ struct RootView: View {
         }
     }
     private func openShoppingIfNeeded() {
-        guard novaWake == nil, embeddedNova == nil else { return }
+        guard novaWake == nil, nova.idle else { return }
         if UserDefaults.standard.bool(forKey: "openShopping") { UserDefaults.standard.removeObject(forKey: "openShopping"); sheet = .shopping }
     }
     private func openQuickActionsIfNeeded() {
-        guard novaWake == nil, embeddedNova == nil, UserDefaults.standard.bool(forKey: QuickActionsIntent.pendingKey),
+        guard novaWake == nil, nova.idle, UserDefaults.standard.bool(forKey: QuickActionsIntent.pendingKey),
               sheet == nil || sheet == .quickActions else { return }
         UserDefaults.standard.removeObject(forKey: QuickActionsIntent.pendingKey)
         sheet = .quickActions
@@ -190,7 +174,7 @@ struct RootView: View {
         withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.3)) { tab = 4; settingsPath = [.aiConnections] }
     }
     private func openAssistantScreenIfNeeded() {
-        guard phase == .active, sheet == nil, novaWake == nil, embeddedNova == nil, let request = store.ledger.assistantScreenRequest,
+        guard phase == .active, sheet == nil, novaWake == nil, nova.idle, let request = store.ledger.assistantScreenRequest,
               let created = request.createdAt, abs(created.timeIntervalSinceNow) < 86_400 else { return }
         let key = "assistant-screen-" + store.root.lastPathComponent
         guard UserDefaults.standard.string(forKey: key) != request.id.uuidString else { return }
@@ -219,18 +203,6 @@ struct RootView: View {
         }
     }
 }
-/// Swaps the menu and Nova's bar. The bar on its way out stops taking taps at once,
-/// so a quick tap always reaches the one that is arriving.
-private struct BarSwap: ViewModifier {
-    let shown: Bool
-    func body(content: Content) -> some View { content.opacity(shown ? 1 : 0).allowsHitTesting(shown) }
-}
-private extension AnyTransition {
-    static func barSwap(reduceMotion: Bool) -> AnyTransition {
-        reduceMotion ? .identity : .modifier(active: BarSwap(shown: false), identity: BarSwap(shown: true)).animation(.easeOut(duration: 0.2))
-    }
-}
-
 struct OverviewView: View {
     @Environment(LedgerStore.self) private var store
     @AppStorage(QuickActionsIntent.setupKey) private var quickAccessReady = false
@@ -268,7 +240,7 @@ struct OverviewView: View {
             VStack(alignment: .leading, spacing: 20) { homeSections }
                 .padding(.horizontal, 16).padding(.top, 10).padding(.bottom, dockHeight + 28)
                 .frame(maxWidth: 700).frame(maxWidth: .infinity)
-                .background { HomeSky(horizon: horizon + Self.skyOverlap).padding(.top, -Self.skyOverlap) }
+                .background { HomeSky(horizon: horizon + Self.skyOverlap).padding(.top, -Self.skyOverlap).ignoresSafeArea(.container, edges: .horizontal) }
                 .coordinateSpace(.named("home-page"))
         }
         .scrollIndicators(.hidden).scrollDismissesKeyboard(.interactively)
@@ -294,7 +266,7 @@ struct OverviewView: View {
             if !hideTour {
                 HStack(spacing: 0) {
                     NavigationLink { ExploreTenderView(sheet: $sheet) } label: {
-                        Label("What makes MoneyApp different ›", systemImage: "sparkles")
+                        Label("What makes \(AppName.text) different ›", systemImage: "sparkles")
                             .font(.subheadline.weight(.medium)).lineLimit(1).minimumScaleFactor(0.7).padding(.leading, 15).frame(minHeight: 44).contentShape(Rectangle())
                     }
                     Button { hideTour = true } label: {
@@ -305,7 +277,8 @@ struct OverviewView: View {
             Text("ACCOUNTS").font(.footnote.weight(.semibold)).tracking(1.1).foregroundStyle(SkyInk.muted).padding(.bottom, -8)
             if ledger.isDemo { Label("Sample ledger · not connected to a bank", systemImage: "sparkle").font(.caption).foregroundStyle(SkyInk.muted)
                 .padding(.horizontal, 10).padding(.vertical, 5).background(Ink.paper.opacity(0.65), in: Capsule()) }
-            if store.cloudState.enabled, let message = store.cloudMessage {
+            if store.accountAuth?.sessionExpired == true { SignInExpiredNotice().padding(14).background(Ink.card, in: RoundedRectangle(cornerRadius: 14)) }
+            else if store.cloudState.enabled, let message = store.cloudMessage {
                 Label(message, systemImage: "icloud.slash").font(.footnote.weight(.medium)).foregroundStyle(Ink.warning)
                     .padding(.horizontal, 12).padding(.vertical, 9).background(Ink.card, in: RoundedRectangle(cornerRadius: 14))
             }
@@ -409,7 +382,7 @@ struct OverviewView: View {
 
 private struct MoneyDock: View {
     @Binding var tab: Int
-    let nova: () -> Void
+    let nova: NovaControl
     @Namespace private var selection
     @Environment(\.accessibilityReduceMotion) private var reduced
     @Environment(\.accessibilityReduceTransparency) private var solid
@@ -435,14 +408,7 @@ private struct MoneyDock: View {
             item(1, "Budgets", "chart.pie", Tone.budget)
             item(3, "Groceries", "basket", Tone.grocery)
             item(2, "Activity", "chart.xyaxis.line", Tone.activity)
-            Button(action: nova) {
-                VStack(spacing: 3) {
-                    AssistantOrb(size: 29, isPlaying: false).frame(height: 25)
-                    Text("Nova").font(.caption2.weight(.semibold))
-                }.frame(maxWidth: .infinity, minHeight: 60).contentShape(Rectangle())
-            }.accessibilityLabel("Nova").accessibilityIdentifier("open-voice")
-                .accessibilityHint("Open Nova")
-                .accessibilityShowsLargeContentViewer { Text("Nova") }
+            NovaKey(nova: nova).zIndex(1)
         }.dynamicTypeSize(...DynamicTypeSize.xLarge) // Fixed width, so a long press shows each name large instead.
             .buttonStyle(.plain).foregroundStyle(Ink.green).padding(5)
             .animation(reduced ? nil : .snappy(duration: 0.32), value: tab)
@@ -560,7 +526,7 @@ private struct ExploreTenderView: View {
                     }
                 }
             }.paperListRows()
-        }.paperForm().navigationTitle("Explore Money App")
+        }.paperForm().navigationTitle("Explore \(AppName.text)")
     }
 }
 private struct WalletView: View {
@@ -599,6 +565,22 @@ private struct WalletView: View {
         return ids.compactMap { id in accounts.first { $0.id == id } } + accounts.filter { !ids.contains($0.id) }
     }
     var body: some View {
+        // This empty space sets the size, and the wallet is drawn over it. The wallet's own
+        // fixed widths can then never hold the page wider than the screen after a turn.
+        Color.clear.frame(maxWidth: .infinity).frame(height: height)
+            .onGeometryChange(for: CGFloat.self) { min($0.size.width, 460) } action: { width = $0 }
+            .overlay(alignment: .top) { wallet }
+            .task(id: revealed) { await animateReveal() }
+            .onChange(of: accounts.map(\.id)) { _, _ in
+                order = deck.map(\.id)
+                if let current = deck.first { onSelect(current.id) }
+            }
+            .onDisappear {
+                swipeTask?.cancel(); switching = false; outgoingID = nil; placingAtBack = false
+                dragX = 0; dragY = 0; dragAngle = 0; stackNudge = 0
+            }
+    }
+    private var wallet: some View {
         ZStack(alignment: .top) {
             WalletSurface.Back()
                 .frame(width: width, height: height - 57)
@@ -615,17 +597,7 @@ private struct WalletView: View {
                 .allowsHitTesting(false)
             // Controls stay above the lifted cards as well as the pocket.
             walletControls.zIndex(300)
-        }.frame(maxWidth: .infinity).frame(height: height, alignment: .top)
-            .onGeometryChange(for: CGFloat.self) { min($0.size.width, 460) } action: { width = $0 }
-            .task(id: revealed) { await animateReveal() }
-            .onChange(of: accounts.map(\.id)) { _, _ in
-                order = deck.map(\.id)
-                if let current = deck.first { onSelect(current.id) }
-            }
-            .onDisappear {
-                swipeTask?.cancel(); switching = false; outgoingID = nil; placingAtBack = false
-                dragX = 0; dragY = 0; dragAngle = 0; stackNudge = 0
-            }
+        }.frame(height: height, alignment: .top)
     }
     private func deckCard(_ card: Account, index: Int) -> some View {
         let depth = CGFloat(min(index, 3))
@@ -678,8 +650,8 @@ private struct WalletView: View {
                 .accessibilityElement(children: .combine).accessibilityIdentifier("wallet-total-balance")
                 .opacity(revealed ? 0 : 1)
                 .offset(x: 22, y: pocketTop + 24)
-            Text("moneyapp").font(.system(.footnote, design: .serif).weight(.semibold)).tracking(3).opacity(revealed ? 0 : 0.9)
-                .offset(x: 22, y: height - 58).accessibilityHidden(true)
+            WalletStamp().opacity(revealed ? 0 : 1)
+                .offset(x: 22, y: height - 8 - 20 - WalletStamp.height).allowsHitTesting(false)
             Button { nextCard() } label: {
                 Label("Next card", systemImage: "arrow.left").font(.subheadline.weight(.medium)).lineLimit(1).padding(.horizontal, 14)
                     .frame(height: 36).background(WalletSurface.pill, in: Capsule()).frame(minHeight: 44).contentShape(Rectangle())

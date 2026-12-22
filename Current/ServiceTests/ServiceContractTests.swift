@@ -13,6 +13,15 @@ final class ServiceContractTests: XCTestCase {
         #endif
     }
 
+    func testSignOutClearsRequestsWaitingForTheNextPerson() {
+        let keys = ["openShopping", QuickActionsIntent.pendingKey, "pendingAIConnection"]
+        for key in keys { UserDefaults.standard.set("waiting", forKey: key) }
+        TenderVoiceRequest.shared.open("Show my balance")
+        AccountAuth().signOut()
+        for key in keys { XCTAssertNil(UserDefaults.standard.object(forKey: key), key) }
+        XCTAssertNil(TenderVoiceRequest.shared.pending)
+    }
+
     func testBankConfigurationAcceptsHTTPSAndSimulatorLoopback() {
         for server in ["https://example.invalid", "https://example.invalid/api", "https://example.invalid:8443", "http://127.0.0.1:8123", "http://localhost:8123"] {
             XCTAssertNotNil(BankConfiguration(server: server, token: "synthetic").url, server)

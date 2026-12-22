@@ -9,6 +9,8 @@ extension LedgerStore {
         #endif
         return isAccountLedger && accountAuth?.storageKey == accountScope
     }
+    /// Edits that are on this iPhone but not in the person's cloud copy.
+    var hasUnsyncedChanges: Bool { cloudState.enabled && (cloudConflict != nil || cloudState.base != ledger) }
     private var cloudStateURL: URL { root.appending(path: "cloud-sync.json") }
     func loadCloudSyncState() {
         #if DEBUG
@@ -119,7 +121,7 @@ extension LedgerStore {
             guard !bankMaintenance else { outcome = .skipped; return }
             shouldRetry = cloudState.enabled && isTransientCloudError(error)
             if shouldRetry {
-                cloudMessage = "Cloud sync delayed. Your edits are saved on this iPhone. Money App will retry automatically."
+                cloudMessage = "Cloud sync delayed. Your edits are saved on this iPhone. \(AppName.text) will retry automatically."
             } else {
                 cloudMessage = "Cloud sync paused: \(error.localizedDescription) Your edits are saved on this iPhone."
             }

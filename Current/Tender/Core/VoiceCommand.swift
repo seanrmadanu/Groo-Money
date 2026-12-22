@@ -34,7 +34,7 @@ enum VoiceCommandError: LocalizedError {
     case unsupported, invalidValue, missing(String), ambiguous(String), alreadyPaid, changed
     var errorDescription: String? {
         switch self {
-        case .unsupported: "Money App couldn’t read that command. Try an example or open the relevant screen."
+        case .unsupported: "\(AppName.text) couldn’t read that command. Try an example or open the relevant screen."
         case .invalidValue: "Check the amount, quantity, or name and try again."
         case .missing(let name): "Couldn’t find “\(name)”. Check the name and try again."
         case .ambiguous(let name): "There’s more than one match for “\(name)”. Open the list to choose one."

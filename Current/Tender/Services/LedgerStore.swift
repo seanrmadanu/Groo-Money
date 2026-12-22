@@ -19,6 +19,8 @@ final class LedgerStore {
     @ObservationIgnored var cloudSyncInProgress = false
     @ObservationIgnored var cloudSyncWaiters: [CheckedContinuation<Void, Never>] = []
     private var bankPreferenceSuffix: String { accountScope.map { "." + $0 } ?? "" }
+    /// False once this ledger's owner has signed out, or someone else has signed in.
+    var isSignedInAccount: Bool { accountScope == nil || accountAuth?.storageKey == accountScope }
     var bankClient: BankClient? {
         #if DEBUG
         if ProcessInfo.processInfo.arguments.contains("--ui-testing") && ProcessInfo.processInfo.arguments.contains("--bank-import-test") {
@@ -85,6 +87,13 @@ final class LedgerStore {
             return
         }
         #endif
+        #if DEBUG && targetEnvironment(simulator)
+        if TestAccounts.isOn, let accountKey {
+            root = TestAccounts.root.appending(path: accountKey, directoryHint: .isDirectory)
+            ledger = .empty()
+            return
+        }
+        #endif
         if let accountKey {
             // accountKey is a SHA256 digest of Firebase project + verified UID.
             root = URL.documentsDirectory.appending(path: "TenderAccounts", directoryHint: .isDirectory).appending(path: accountKey, directoryHint: .isDirectory)
@@ -132,6 +141,9 @@ final class LedgerStore {
             let slowTestLoad = testing && arguments.contains("--slow-ledger-load")
             #else
             let slowTestLoad = false
+            #endif
+            #if DEBUG && targetEnvironment(simulator)
+            if TestAccounts.isOn { initial = TestAccounts.firstLedger(scope: accountScope, uid: accountAuth?.uid) }
             #endif
             let seed = initial
             loadingTask = Task.detached(priority: .userInitiated) {
@@ -250,7 +262,7 @@ final class LedgerStore {
             outcome = .success
         } catch {
             for file in stagedFiles { try? FileManager.default.removeItem(at: file) }
-            self.error = "This isn’t a supported Money App backup, or it couldn’t be saved. Your current ledger is unchanged."
+            self.error = "This isn’t a supported \(AppName.text) backup, or it couldn’t be saved. Your current ledger is unchanged."
         }
     }
     func completeBackup() throws -> Data {
@@ -290,7 +302,9 @@ final class LedgerStore {
         var outcome = TenderTraceOutcome.success
         defer { trace.end(outcome) }
         let center = UNUserNotificationCenter.current()
+        guard isSignedInAccount else { outcome = .skipped; return }
         let old = await center.pendingNotificationRequests()
+        guard isSignedInAccount else { outcome = .skipped; return }
         center.removePendingNotificationRequests(withIdentifiers: old.map(\.identifier))
         guard ledger.appPreferences?.remindersEnabled != false else { return }
         var reminders: [(String, Date, String, String)] = []
@@ -306,7 +320,12 @@ final class LedgerStore {
         for (id, date, title, body) in reminders.filter({ $0.1 > Date() }).sorted(by: { $0.1 < $1.1 }).prefix(60) {
             let content = UNMutableNotificationContent(); content.title = title; content.body = body; content.sound = .default
             let parts = Calendar.current.dateComponents([.year, .month, .day, .hour, .minute], from: date)
-            do { try await center.add(UNNotificationRequest(identifier: id, content: content, trigger: UNCalendarNotificationTrigger(dateMatching: parts, repeats: false))) }
+            // Signing out may happen while these are being added.
+            guard isSignedInAccount else { outcome = .skipped; return }
+            do {
+                try await center.add(UNNotificationRequest(identifier: id, content: content, trigger: UNCalendarNotificationTrigger(dateMatching: parts, repeats: false)))
+                guard isSignedInAccount else { center.removePendingNotificationRequests(withIdentifiers: [id]); outcome = .skipped; return }
+            }
             catch { outcome = .failed; self.error = "A reminder could not be scheduled. Check notification access in Settings." }
         }
     }
@@ -432,6 +451,8 @@ final class LedgerStore {
             return lastBankAttemptSucceeded
         } catch is CancellationError { outcome = .cancelled; return false }
         catch BankError.offline { outcome = .offline; requestWasOffline = true; return false }
+        // The expired sign-in has its own notice, with a way to fix it.
+        catch let problem as SignInProblem where problem.endsSession { return false }
         catch { bankMessage = error.localizedDescription; return false }
     }
     func resumeBankAccess() {
@@ -488,7 +509,7 @@ final class LedgerStore {
         #endif
         do {
             let granted = try await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge])
-            if !granted { error = "Notifications are off. Enable Money App in iPhone Settings → Notifications." }
+            if !granted { error = "Notifications are off. Enable \(AppName.text) in iPhone Settings → Notifications." }
             return granted
         } catch { self.error = "Notification permission couldn’t be requested."; return false }
     }
@@ -500,7 +521,7 @@ final class LedgerStore {
         let heading = days == nil ? "Monthly summary" : "Last 7 days"
         let plan = ledger.budgetPlan(at: now)
         let spending = SpendingSummary(entries: ledger.spendingEntries(in: interval))
-        var lines = ["Money App — \(heading)", "\(interval.start.formatted(date: .abbreviated, time: .omitted)) – \(now.formatted(date: .abbreviated, time: .omitted))", ledger.isDemo ? "SAMPLE DATA" : "USD · Personal ledger", "", "Spent: \(Money.format(spending.total))", "Available balance: \(Money.format(ledger.available)) (recorded bank/manual snapshots, adjusted for recorded expenses)", "Monthly budget: \(Money.format(plan.total))", "Upcoming 30-day bills: \(Money.format(ledger.upcomingReserve()))", ""]
+        var lines = ["\(AppName.text) — \(heading)", "\(interval.start.formatted(date: .abbreviated, time: .omitted)) – \(now.formatted(date: .abbreviated, time: .omitted))", ledger.isDemo ? "SAMPLE DATA" : "USD · Personal ledger", "", "Spent: \(Money.format(spending.total))", "Available balance: \(Money.format(ledger.available)) (recorded bank/manual snapshots, adjusted for recorded expenses)", "Monthly budget: \(Money.format(plan.total))", "Upcoming 30-day bills: \(Money.format(ledger.upcomingReserve()))", ""]
         for c in ledger.categories { lines.append("\(c.name): \(Money.format(spending.categories[c.id] ?? 0)) spent; monthly allocation \(Money.format(plan.allocation(for: c.id)))") }
         lines.append("Fixed expense payments: \(Money.format(spending.fixed))")
         lines.append("Needs an envelope: \(Money.format(spending.unassigned))")

@@ -1,6 +1,16 @@
 import SwiftUI
 import AVFoundation
 
+private struct HiddenWhenTypingSideways: ViewModifier {
+    @Environment(\.verticalSizeClass) private var heightClass
+    @State private var typing = false
+    func body(content: Content) -> some View {
+        VStack(spacing: 0) { if !(typing && heightClass == .compact) { content } }
+            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in typing = true }
+            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in typing = false }
+    }
+}
+
 struct VoiceModeView: View {
     @Environment(LedgerStore.self) private var store
     @Environment(\.dismiss) private var dismiss
@@ -10,12 +20,16 @@ struct VoiceModeView: View {
 
     var initialRequest: TenderVoiceRequest.Input? = nil
     var onHome: (() -> Void)? = nil
-    var embeddedMessages: Binding<Bool>? = nil
-    var onBarHeight: ((CGFloat) -> Void)? = nil
-    var closeInline: (() -> Void)? = nil
-    @Environment(\.accessibilityReduceTransparency) private var solid
+    /// Set when this is the menu bar's Nova: voice runs from there, and the chat is a page over the app.
+    var nova: NovaControl? = nil
 
-    private var isEmbedded: Bool { embeddedMessages != nil }
+    private var isEmbedded: Bool { nova != nil }
+    @State private var chatShown = false
+    @State private var chatDrag: CGFloat = 0
+    /// Voice was still starting when iOS paused the app, such as for the microphone question.
+    @State private var resumesListening = false
+    /// Typed but not sent when voice took over. It returns to the text field afterwards.
+    @State private var unsentText = ""
 
     @State private var audio = NovaAudio()
     @State private var transcript = ""
@@ -93,13 +107,25 @@ struct VoiceModeView: View {
 
     var body: some View {
         Group {
-            if let embeddedMessages {
-                compactNova
-                    .sheet(isPresented: embeddedMessages) {
-                        NavigationStack { conversationScreen }
-                            .environment(\.paletteMood, .dusk)
-                            .presentationDetents([.large]).presentationDragIndicator(.visible).presentationCornerRadius(28)
-                    }
+            if let nova {
+                VStack(spacing: 0) {
+                    if cardIsVisible { replyCard.padding(.bottom, 10).transition(.opacity.combined(with: .offset(y: reduceMotion ? 0 : 12))) }
+                }
+                .animation(reduceMotion ? .easeOut(duration: 0.15) : .spring(duration: 0.28, bounce: 0.12), value: cardIsVisible)
+                .animation(reduceMotion ? .easeOut(duration: 0.15) : .spring(duration: 0.28, bounce: 0.12), value: proposal != nil)
+                .fullScreenCover(isPresented: Binding(get: { nova.chatCovers }, set: { if !$0 { nova.chat = false; nova.chatCovers = false } })) {
+                    chatPage(nova).presentationBackground(.clear)
+                }
+                .onChange(of: nova.on) { _, on in on ? voiceTurnedOn() : voiceTurnedOff() }
+                .onChange(of: nova.chat) { _, open in open ? chatOpened(nova) : chatClosed(nova) }
+                .onChange(of: novaPhase, initial: true) { _, phase in nova.phase = phase }
+                .task(id: nova.on && !nova.chat && !novaIsBusy && phase == .active) {
+                    // The answer is done and nothing is waiting: one tap asks the next question.
+                    guard nova.on, !nova.chat, !novaIsBusy, phase == .active else { return }
+                    do { try await Task.sleep(for: .seconds(0.5)) } catch { return }
+                    endedByItself = true
+                    nova.on = false
+                }
             } else {
                 conversationScreen.environment(\.paletteMood, .dusk)
             }
@@ -116,7 +142,13 @@ struct VoiceModeView: View {
             clearChat()
         }
         .onChange(of: phase) { _, phase in
-            if phase != .active { suspend(discardProposal: false) }
+            if phase != .active {
+                resumesListening = resumesListening || audio.isStarting
+                suspend(discardProposal: false)
+            } else if resumesListening {
+                resumesListening = false
+                if nova?.on == true { Task { await startCapture() } }
+            }
         }
         .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.interruptionNotification)) { notification in
             guard notification.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt == AVAudioSession.InterruptionType.began.rawValue else { return }
@@ -141,18 +173,8 @@ struct VoiceModeView: View {
             do { try await Task.sleep(for: .seconds(timeout)) } catch { return }
             audio.finishCapture()
         }
-        .onChange(of: embeddedMessages?.wrappedValue) { _, shown in
-            if shown == true {
-                // Switching to text retains the current draft but releases the microphone.
-                if audio.isCapturing { stopAudio() }
-            } else if shown == false {
-                editing = false
-                opening = false
-                command = nil
-            }
-        }
-        .task(id: ReplyTimer(reply: latestReply?.id, busy: replyNeedsAttention)) {
-            guard isEmbedded, latestReply != nil else { return }
+        .task(id: ReplyTimer(reply: latestReply?.id, message: audio.message, busy: replyNeedsAttention)) {
+            guard isEmbedded, latestReply != nil || audio.message != nil else { return }
             showsReply = true
             guard !replyNeedsAttention, !voiceOver else { return }
             do { try await Task.sleep(for: .seconds(9)) } catch { return }
@@ -162,11 +184,84 @@ struct VoiceModeView: View {
 
     /// A question, a suggestion or speech in progress keeps the reply on screen.
     private var replyNeedsAttention: Bool { proposal != nil || suggestedRoute != nil || audio.isSpeaking || saving }
-    private struct ReplyTimer: Equatable { let reply: UUID?; let busy: Bool }
+    private struct ReplyTimer: Equatable { let reply: UUID?; let message: String?; let busy: Bool }
+    @State private var endedByItself = false
+    private var novaIsBusy: Bool { audio.isCapturing || interpretation != nil || replyNeedsAttention }
+    private var novaPhase: NovaControl.Phase {
+        if audio.isListening { return .listening }
+        if audio.isStarting { return .starting }
+        if audio.isCapturing || interpretation != nil || saving { return .thinking }
+        if proposal != nil { return .review }
+        return audio.isSpeaking ? .speaking : .ready
+    }
+
+    private func voiceTurnedOn() {
+        endedByItself = false
+        guard proposal == nil else { return }
+        showsReply = false
+        if nova?.chat != true { Task { await startCapture() } }
+    }
+    private func voiceTurnedOff() {
+        if endedByItself { endedByItself = false; return }
+        resumesListening = false
+        suspend() // An unsaved change is dropped, never saved.
+        withAnimation(.easeOut(duration: 0.15)) { showsReply = false }
+    }
+    private func chatOpened(_ nova: NovaControl) {
+        // The microphone stays with the same request, so nothing is cut off or heard twice.
+        chatDrag = 0
+        if nova.chatCovers { withAnimation(chatMotion) { chatShown = true }; return }
+        var instant = Transaction(); instant.disablesAnimations = true
+        withTransaction(instant) { nova.chatCovers = true }
+    }
+    private func chatClosed(_ nova: NovaControl) {
+        editing = false
+        withAnimation(chatMotion) { chatShown = false } completion: {
+            guard !nova.chat else { return }
+            var instant = Transaction(); instant.disablesAnimations = true
+            withTransaction(instant) { nova.chatCovers = false }
+            opening = false; command = nil
+        }
+        // Nova goes back to how it was before the chat.
+        if !nova.on { if audio.isCapturing { stopAudio() } }
+        else if !novaIsBusy { Task { opening = false; await startCapture(keeping: draft) } }
+    }
+    private var chatMotion: Animation { reduceMotion ? .easeOut(duration: 0.15) : .timingCurve(0.16, 1, 0.3, 1, duration: 0.3) }
+
+    private func chatPage(_ nova: NovaControl) -> some View {
+        GeometryReader { screen in
+            ZStack(alignment: .top) {
+                Color.black.opacity(chatShown ? 0.3 : 0).ignoresSafeArea().accessibilityHidden(true)
+                VStack(spacing: 0) {
+                    Capsule().fill(Ink.muted.opacity(0.6)).frame(width: 36, height: 5)
+                        .frame(maxWidth: .infinity, minHeight: 22).contentShape(Rectangle())
+                        .gesture(dragChatAway).accessibilityHidden(true)
+                    NavigationStack { conversationScreen }
+                }
+                .environment(\.paletteMood, .dusk)
+                .background { DuskSky().environment(\.paletteMood, .dusk) }
+                .mask { UnevenRoundedRectangle(topLeadingRadius: 28, topTrailingRadius: 28).ignoresSafeArea(edges: [.horizontal, .bottom]) }
+                .padding(.top, 6)
+                .offset(y: reduceMotion ? 0 : chatShown ? chatDrag : screen.size.height + screen.safeAreaInsets.bottom + 40)
+                .opacity(reduceMotion && !chatShown ? 0 : 1)
+            }
+        }
+        .onAppear { withAnimation(chatMotion) { chatShown = true } }
+        .accessibilityAction(.escape) { nova.chat = false }
+    }
+    private var dragChatAway: some Gesture {
+        DragGesture(minimumDistance: 6, coordinateSpace: .global)
+            .onChanged { chatDrag = max(0, $0.translation.height) }
+            .onEnded { value in
+                if value.translation.height > 120 || value.velocity.height > 700 { nova?.chat = false }
+                else { withAnimation(.spring(duration: 0.28, bounce: 0.1)) { chatDrag = 0 } }
+            }
+    }
 
     private var conversationScreen: some View {
         VStack(spacing: 0) {
-            header
+            // On its side with the keyboard open, a phone has room for the text field only.
+            header.modifier(HiddenWhenTypingSideways())
             chat
         }
         .background { DuskSky() }
@@ -177,7 +272,7 @@ struct VoiceModeView: View {
         .toolbar {
             ToolbarItem(placement: .cancellationAction) {
                 Button("Close") {
-                    if isEmbedded { embeddedMessages?.wrappedValue = false; return }
+                    if let nova { nova.chat = false; return }
                     visible = false
                     clearChat()
                     dismiss()
@@ -210,31 +305,15 @@ struct VoiceModeView: View {
 
     // MARK: Nova over the app
 
-    private var barStatus: String {
-        if proposal != nil && !audio.isCapturing { return saving ? "Saving…" : "Check this first" }
-        switch status {
-        case "Ready": return "Tap to talk"
-        case "Listening", "Thinking", "Speaking": return status + "…"
-        default: return status
-        }
-    }
     private var heard: String {
         if audio.isCapturing { return audio.transcript }
         return conversation.last { $0.user }?.text ?? ""
     }
     private var cardIsVisible: Bool {
-        guard embeddedMessages?.wrappedValue != true else { return false }
-        return (audio.isCapturing && !audio.transcript.isEmpty) || audio.message != nil || interpretation != nil
-            || replyNeedsAttention || (showsReply && latestReply != nil)
-    }
-
-    private var compactNova: some View {
-        VStack(spacing: 10) {
-            if cardIsVisible { replyCard.transition(.opacity.combined(with: .offset(y: reduceMotion ? 0 : 12))) }
-            novaBar.onGeometryChange(for: CGFloat.self) { $0.size.height } action: { onBarHeight?($0) }
-        }
-        .animation(reduceMotion ? nil : .easeOut(duration: 0.22), value: cardIsVisible)
-        .animation(reduceMotion ? nil : .easeOut(duration: 0.22), value: proposal != nil)
+        guard nova?.chatCovers != true else { return false }
+        return (audio.isCapturing && !audio.transcript.isEmpty) || interpretation != nil
+            || proposal != nil || suggestedRoute != nil || saving
+            || (showsReply && !audio.isCapturing && (latestReply != nil || audio.message != nil))
     }
 
     private var replyCard: some View {
@@ -301,55 +380,6 @@ struct VoiceModeView: View {
         }
     }
 
-    private var novaBar: some View {
-        HStack(spacing: 6) {
-            Button(action: toggleListening) {
-                HStack(spacing: 10) {
-                    AssistantOrb(size: 50, isPlaying: audio.isCapturing || audio.isSpeaking || interpretation != nil)
-                        .overlay { Circle().strokeBorder(Color(fixed: 0x7EB0D6, audio.isListening ? 0.95 : 0.4), lineWidth: audio.isListening ? 2.5 : 1) }
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text("Nova").font(.headline).foregroundStyle(Ink.heading).accessibilityHidden(true)
-                        Text(barStatus).font(.subheadline).foregroundStyle(Ink.muted).accessibilityHidden(true)
-                    }.lineLimit(1).minimumScaleFactor(0.6)
-                    Spacer(minLength: 0)
-                }.frame(minHeight: 56).contentShape(Rectangle())
-            }
-            .accessibilityLabel("Nova")
-            .accessibilityHint("Start or stop listening")
-            .accessibilityIdentifier("nova-capture-toggle")
-            .overlay(alignment: .bottomLeading) {
-                // Spoken status, kept apart from the button so changes can be found and read.
-                Text(barStatus).font(.subheadline).foregroundStyle(.clear).lineLimit(1).padding(.leading, 60).allowsHitTesting(false)
-                    .accessibilityLabel(wakeListening ? "Nova is listening" : barStatus)
-                    .accessibilityAddTraits(.updatesFrequently)
-                    .accessibilityIdentifier("nova-status")
-            }
-            barButton("Message", icon: "text.bubble") { embeddedMessages?.wrappedValue = true }
-                .accessibilityIdentifier("nova-message-toggle")
-            barButton("Close", icon: "xmark") { closeInline?() }
-                .accessibilityIdentifier("nova-close")
-        }
-        .buttonStyle(.plain)
-        .padding(.leading, 8).padding(.trailing, 6).frame(minHeight: 70)
-        .background(solid ? Ink.card : Ink.bar, in: Capsule())
-        .overlay { Capsule().strokeBorder(Color(fixed: 0x7EB0D6, 0.6)).allowsHitTesting(false) }
-        .background { Capsule().inset(by: -4).fill(Color(fixed: 0x6096C4, 0.18)) }
-        .shadow(color: Tone.shade, radius: 11, y: 5)
-        .frame(maxWidth: 550)
-        .padding(.horizontal, 12).padding(.vertical, 5)
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("nova-inline-status")
-    }
-    private func barButton(_ name: String, icon: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            VStack(spacing: 3) {
-                Image(systemName: icon).font(.system(size: 18, weight: .semibold)).frame(height: 22)
-                Text(name).font(.caption2.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.6).dynamicTypeSize(...DynamicTypeSize.xxLarge)
-            }.foregroundStyle(Ink.heading).padding(.horizontal, 4).frame(width: 64, height: 56)
-                .background(Ink.raised, in: Capsule()).contentShape(Capsule())
-        }.accessibilityLabel(name).accessibilityShowsLargeContentViewer { Label(name, systemImage: icon) }
-    }
-
     private func cancelProposal() {
         guard !saving else { return }
         proposal = nil
@@ -400,6 +430,7 @@ struct VoiceModeView: View {
             RoundedRectangle(cornerRadius: 22).fill(Ink.card).padding(.bottom, 3)
         }
         .frame(maxWidth: 660)
+        .simultaneousGesture(dragChatAway, including: isEmbedded ? .all : .subviews)
         .padding(.horizontal, 14).padding(.top, 6).padding(.bottom, 4)
     }
 
@@ -635,8 +666,9 @@ struct VoiceModeView: View {
         if !value { audio.stopSpeaking() }
     }
 
-    private func startCapture() async {
+    private func startCapture(keeping text: String = "") async {
         guard voiceEnabled, !audio.isCapturing else { return }
+        unsentText = text
         if firstRequestWasVoice == nil { firstRequestWasVoice = true }
         audio.clearTranscript()
         awaitingCapture = true
@@ -651,9 +683,9 @@ struct VoiceModeView: View {
             // Recognition errors can leave only part of a request. Keep that
             // draft editable instead of treating it as a completed command.
             if audio.message == nil { submit(fromVoice: true) }
-            else { embeddedMessages?.wrappedValue = true }
+            else { nova?.chat = true }
         } else if audio.message == nil {
-            reply("I didn’t hear a request. Tap Speak to try again.", aloud: false)
+            reply(isEmbedded && nova?.chat != true ? "I didn’t hear a request. Tap Nova to try again." : "I didn’t hear a request. Tap Speak to try again.", aloud: false)
         }
     }
 
@@ -663,6 +695,7 @@ struct VoiceModeView: View {
         conversation.removeAll()
         aliases.removeAll()
         transcript = ""
+        unsentText = ""
         latestReply = nil
         lastSpendingRequest = nil
         firstRequestWasVoice = nil
@@ -697,7 +730,8 @@ struct VoiceModeView: View {
         audio.stopSpeaking()
         if firstRequestWasVoice == nil { firstRequestWasVoice = fromVoice }
         let request = draft
-        transcript = ""
+        transcript = unsentText
+        unsentText = ""
         suggestedRoute = nil
         append(NovaMessage(user: true, text: request), scroll: true)
         let expanded = aliases[shortcutKey(request)] ?? request
@@ -722,7 +756,7 @@ struct VoiceModeView: View {
             switch parsed {
             case .open, .purchase, .subscription, .editSubscription, .editPurchase:
                 if interpreted {
-                    suggestedRoute = SuggestedRoute(title: "Continue in Money App", command: parsed)
+                    suggestedRoute = SuggestedRoute(title: "Continue in \(AppName.text)", command: parsed)
                     reply("Open the matching screen to continue.", interpretation: scope)
                 } else { apply(parsed) }
             default:
@@ -784,7 +818,7 @@ struct VoiceModeView: View {
             if let onHome { onHome() } else { dismiss() }
         } else {
             self.command = command
-            embeddedMessages?.wrappedValue = true
+            nova?.chat = true
             opening = true
         }
     }
@@ -895,7 +929,7 @@ struct VoiceModeView: View {
     }
 
     private func unmatched(_ name: String) -> some View {
-        ContentUnavailableView("Check the Name", systemImage: "magnifyingglass", description: Text("Money App couldn’t find a unique match for “\(name)”."))
+        ContentUnavailableView("Check the Name", systemImage: "magnifyingglass", description: Text("\(AppName.text) couldn’t find a unique match for “\(name)”."))
     }
 }
 

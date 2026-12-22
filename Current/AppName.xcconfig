@@ -1,0 +1,3 @@
+// The app name people see: under the icon, on screens, in Siri and in permission prompts.
+// This line is the only place to change it.
+APP_DISPLAY_NAME = Groo Money

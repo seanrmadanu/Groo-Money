@@ -167,3 +167,15 @@ struct WalletPocket: Shape {
         }
     }
 }
+
+/// The flower pressed into the wallet's front.
+struct WalletStamp: View {
+    static let height: CGFloat = 26
+    var body: some View {
+        ZStack {
+            art.foregroundStyle(Color(both: 0x06120C, 0.55)).offset(y: -2.0 / 3)
+            art.foregroundStyle(Color(both: 0xE4EDDC, 0.72))
+        }.accessibilityHidden(true)
+    }
+    private var art: some View { Image("WalletStamp").resizable().scaledToFit().frame(height: Self.height) }
+}

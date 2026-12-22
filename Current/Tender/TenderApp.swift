@@ -80,13 +80,18 @@ private struct AuthenticatedLedgerView: View {
             if store.startupReady { RootView() }
             else { LedgerLoadingView() }
         }.environment(store).task { await store.prepareForHome() }
+            // Signed back in to the same account: catch up on what the expired login missed.
+            .onChange(of: store.accountAuth?.sessionExpired) { _, expired in
+                guard expired == false, store.isSignedInAccount else { return }
+                Task { await store.synchronizeCloud(); await store.refreshBank(force: true) }
+            }
     }
 }
 
 struct ShoppingIntent: AppIntent {
     // Keep the intent identity used by existing Back Tap shortcuts.
     static var title: LocalizedStringResource = "Open Shopping Mode (Legacy)"
-    static var description = IntentDescription("Open the Quick Actions menu from an existing Money App shortcut.")
+    static var description = IntentDescription("Open the Quick Actions menu from an existing shortcut.")
     static var openAppWhenRun: Bool = true
     @MainActor func perform() async throws -> some IntentResult {
         QuickActionsIntent.open()
@@ -106,8 +111,8 @@ struct DirectShoppingIntent: AppIntent {
 }
 
 struct QuickActionsIntent: AppIntent {
-    static var title: LocalizedStringResource = "Open Money App Quick Actions"
-    static var description = IntentDescription("Open Money App Assistant, Shopping Mode, or Track Subscription.")
+    static var title: LocalizedStringResource = "Open Quick Actions"
+    static var description = IntentDescription("Open the assistant, Shopping Mode, or Track Subscription.")
     static var openAppWhenRun = true
     static let pendingKey = "openQuickActions"
     static let setupKey: String = {
@@ -132,7 +137,7 @@ struct QuickActionsIntent: AppIntent {
 struct TenderShortcuts: AppShortcutsProvider {
     static var appShortcuts: [AppShortcut] {
         AppShortcut(intent: WakeNovaIntent(), phrases: ["Wake Nova in \(.applicationName)"], shortTitle: "Wake Nova", systemImageName: "waveform.circle")
-        AppShortcut(intent: OpenTenderVoiceIntent(), phrases: ["Open voice mode in \(.applicationName)", "Open the assistant in \(.applicationName)"], shortTitle: "Money App Assistant", systemImageName: "waveform")
+        AppShortcut(intent: OpenTenderVoiceIntent(), phrases: ["Open voice mode in \(.applicationName)", "Open the assistant in \(.applicationName)"], shortTitle: "Assistant", systemImageName: "waveform")
         AppShortcut(intent: RunTenderCommandIntent(), phrases: ["Run a command in \(.applicationName)", "Ask \(.applicationName)"], shortTitle: "Run Command", systemImageName: "mic")
         AppShortcut(intent: OpenTenderScreenIntent(), phrases: ["Open \(\.$screen) in \(.applicationName)"], shortTitle: "Open Screen", systemImageName: "arrow.right.circle")
         AppShortcut(intent: QuickActionsIntent(), phrases: ["Open quick actions in \(.applicationName)"], shortTitle: "Quick Actions", systemImageName: "hand.tap")

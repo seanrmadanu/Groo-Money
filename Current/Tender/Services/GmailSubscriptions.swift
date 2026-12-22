@@ -9,7 +9,12 @@ private struct GmailCredential: Codable {
     var expires: Date
 }
 private enum GmailKeys {
-    static let service = "com.sean.tender.gmail"
+    static var service: String {
+        #if DEBUG && targetEnvironment(simulator)
+        if TestAccounts.isOn { return "com.sean.tender.gmail.test-accounts" }
+        #endif
+        return "com.sean.tender.gmail"
+    }
     static func read(_ email: String) throws -> GmailCredential {
         var result: CFTypeRef?
         let status = SecItemCopyMatching([kSecClass: kSecClassGenericPassword, kSecAttrService: service, kSecAttrAccount: email, kSecReturnData: true] as CFDictionary, &result)
@@ -47,6 +52,9 @@ final class GmailSubscriptions: NSObject, ASWebAuthenticationPresentationContext
     private var clientID: String { Bundle.main.object(forInfoDictionaryKey: "TenderGoogleClientID") as? String ?? "" }
     private var callbackScheme: String { clientID.split(separator: ".").reversed().joined(separator: ".") }
     var configured: Bool {
+        #if DEBUG && targetEnvironment(simulator)
+        if TestAccounts.isOn { return false }
+        #endif
         let types = Bundle.main.object(forInfoDictionaryKey: "CFBundleURLTypes") as? [[String: Any]] ?? []
         return clientID.hasSuffix(".apps.googleusercontent.com") && types.contains { ($0["CFBundleURLSchemes"] as? [String] ?? []).contains(callbackScheme) }
     }
@@ -210,7 +218,7 @@ final class GmailSubscriptions: NSObject, ASWebAuthenticationPresentationContext
         do {
             try GmailKeys.remove(scoped(email))
             _ = store.update { ledger in ledger.subscriptionMailboxes?.removeAll { $0.id == email }; ledger.subscriptionEmails?.removeAll { $0.mailbox == email } }
-            message = "Disconnected on this device. Confirmed subscriptions remain. You can also revoke Tender in your Google Account permissions."
+            message = "Disconnected on this device. Confirmed subscriptions remain. You can also remove this app’s access in your Google Account."
         } catch { message = error.localizedDescription }
     }
     static func clearCredentials() throws { try GmailKeys.remove() }

@@ -45,7 +45,7 @@ extension NovaQuery {
             lines += bills.prefix(20).map { bill in
                 let due = bill.trialEndsAt ?? bill.nextDue
                 let past = due < Calendar.current.startOfDay(for: now)
-                let status = cancelled ? "cancelled in Money App" : (bill.trialEndsAt != nil ? (past ? "trial end recorded" : "trial ends") : (past ? "overdue" : "due"))
+                let status = cancelled ? "cancelled in \(AppName.text)" : (bill.trialEndsAt != nil ? (past ? "trial end recorded" : "trial ends") : (past ? "overdue" : "due"))
                 return "\(bill.name): \(bill.renewalAmountUnknown == true ? "renewal amount unknown" : Money.format(bill.amount)) · \(status) \(due.formatted(date: .abbreviated, time: .omitted)) · reminder \(bill.remind ? "on" : "off")"
             }
             if bills.count > 20 { lines.append("Showing 20 of \(bills.count). Open Subscriptions for all records.") }
@@ -86,6 +86,6 @@ extension NovaQuery {
             }
         }
         guard !entries.isEmpty else { return "No matching posted purchases \(period.name). Pending purchases are excluded." }
-        return "\(entries.count) posted purchases \(period.name):\n" + sources(entries) + "\nSaved bank activity and manual purchases are matched by Money App’s spending rules."
+        return "\(entries.count) posted purchases \(period.name):\n" + sources(entries) + "\nSaved bank activity and manual purchases are matched by \(AppName.text)’s spending rules."
     }
 }

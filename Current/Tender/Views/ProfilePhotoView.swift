@@ -55,7 +55,7 @@ private struct ProfileNameView: View {
             Section {
                 TextField("Your name", text: $name, prompt: .hint("Your name")).textContentType(.name).textInputAutocapitalization(.words)
                     .submitLabel(.done).accessibilityIdentifier("profile-name-field")
-            } footer: { Text("The name shown on your Money App profile.") }
+            } footer: { Text("The name shown on your \(AppName.text) profile.") }
         }.paperForm().navigationTitle("Edit name").navigationBarTitleDisplayMode(.inline)
             .onAppear { name = store.ledger.profileName ?? auth.profile?.displayName ?? "" }
             .toolbar { ToolbarItem(placement: .confirmationAction) {
@@ -104,7 +104,7 @@ struct ProfilePhotoView: View {
         PaperForm {
             Section {
                 HStack { Spacer(); ProfileAvatar(size: 128); Spacer() }.padding(.vertical, 16)
-                Text("Your photo fits inside the tender logo. Zoom and drag to choose what appears.")
+                Text("Your photo fits inside the logo. Zoom and drag to choose what appears.")
                     .font(.footnote).foregroundStyle(Ink.muted)
             }
             Section {
@@ -172,7 +172,7 @@ struct ProfilePhotoView: View {
             .confirmationDialog("Remove your profile photo?", isPresented: $removing, titleVisibility: .visible) {
                 Button("Remove Photo", role: .destructive) { _ = store.update { $0.profilePhoto = nil } }.accessibilityIdentifier("confirm-remove-profile-photo")
                 Button("Cancel", role: .cancel) {}
-            } message: { Text("The original tender logo will appear again.") }
+            } message: { Text("The original logo will appear again.") }
             .alert("Profile photo", isPresented: Binding(get: { message != nil }, set: { if !$0 { message = nil } })) {
                 Button("OK", role: .cancel) { message = nil }
             } message: { Text(message ?? "") }

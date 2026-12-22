@@ -28,6 +28,7 @@
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXFileReference section */
+		E10000000000000000000001 /* AppName.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = AppName.xcconfig; sourceTree = "<group>"; };
 		A00000000000000000000009 /* Tender.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Tender.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		B00000000000000000000009 /* TenderUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; path = TenderUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		D00000000000000000000009 /* TenderServiceTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; path = TenderServiceTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -78,6 +79,7 @@
 		A00000000000000000000003 = {
 			isa = PBXGroup;
 			children = (
+				E10000000000000000000001 /* AppName.xcconfig */,
 				A00000000000000000000005 /* Tender */,
 				B00000000000000000000005 /* UITests */,
 				D00000000000000000000005 /* ServiceTests */,
@@ -264,6 +266,7 @@
 /* Begin XCBuildConfiguration section */
 		A00000000000000000000012 /* Debug */ = {
 			isa = XCBuildConfiguration;
+			baseConfigurationReference = E10000000000000000000001 /* AppName.xcconfig */;
 			buildSettings = {
 				CLANG_ENABLE_MODULES = YES;
 				DEBUG_INFORMATION_FORMAT = dwarf;
@@ -278,6 +281,7 @@
 		};
 		A00000000000000000000013 /* Release */ = {
 			isa = XCBuildConfiguration;
+			baseConfigurationReference = E10000000000000000000001 /* AppName.xcconfig */;
 			buildSettings = {
 				CLANG_ENABLE_MODULES = YES;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
@@ -299,12 +303,12 @@
 				"DEVELOPMENT_TEAM[sdk=iphoneos*]" = M955JC8G35;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = Tender/Info.plist;
-				INFOPLIST_KEY_CFBundleDisplayName = "Money App";
+				INFOPLIST_KEY_CFBundleDisplayName = "$(APP_DISPLAY_NAME)";
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.finance";
 				INFOPLIST_KEY_LSSupportsOpeningDocumentsInPlace = YES;
 				INFOPLIST_KEY_NSCameraUsageDescription = "Use the camera when you choose to scan a price label, photograph a receipt or bill, or take a profile photo.";
-				INFOPLIST_KEY_NSMicrophoneUsageDescription = "Listen for a request when you wake Nova or dictate in Money App.";
-				INFOPLIST_KEY_NSSpeechRecognitionUsageDescription = "Transcribe Money App commands, shopping items, and subscription details.";
+				INFOPLIST_KEY_NSMicrophoneUsageDescription = "Listen for a request when you wake Nova or dictate in $(APP_DISPLAY_NAME).";
+				INFOPLIST_KEY_NSSpeechRecognitionUsageDescription = "Transcribe $(APP_DISPLAY_NAME) commands, shopping items, and subscription details.";
 				INFOPLIST_KEY_UISupportedInterfaceOrientations = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
 				INFOPLIST_KEY_UISupportsDocumentBrowser = NO;
 				LD_RUNPATH_SEARCH_PATHS = (
@@ -331,12 +335,12 @@
 				DEVELOPMENT_TEAM = M955JC8G35;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = Tender/Info.plist;
-				INFOPLIST_KEY_CFBundleDisplayName = "Money App";
+				INFOPLIST_KEY_CFBundleDisplayName = "$(APP_DISPLAY_NAME)";
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.finance";
 				INFOPLIST_KEY_LSSupportsOpeningDocumentsInPlace = YES;
 				INFOPLIST_KEY_NSCameraUsageDescription = "Use the camera when you choose to scan a price label, photograph a receipt or bill, or take a profile photo.";
-				INFOPLIST_KEY_NSMicrophoneUsageDescription = "Listen for a request when you wake Nova or dictate in Money App.";
-				INFOPLIST_KEY_NSSpeechRecognitionUsageDescription = "Transcribe Money App commands, shopping items, and subscription details.";
+				INFOPLIST_KEY_NSMicrophoneUsageDescription = "Listen for a request when you wake Nova or dictate in $(APP_DISPLAY_NAME).";
+				INFOPLIST_KEY_NSSpeechRecognitionUsageDescription = "Transcribe $(APP_DISPLAY_NAME) commands, shopping items, and subscription details.";
 				INFOPLIST_KEY_UISupportedInterfaceOrientations = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
 				INFOPLIST_KEY_UISupportsDocumentBrowser = NO;
 				LD_RUNPATH_SEARCH_PATHS = (
