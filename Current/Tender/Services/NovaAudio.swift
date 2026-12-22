@@ -59,46 +59,68 @@ final class NovaPlaybackLease {
 final class NovaSpeaker: NSObject, NovaSpeaking, AVSpeechSynthesizerDelegate {
     private(set) var isSpeaking = false
     private(set) var message: String?
-    private let synthesizer = AVSpeechSynthesizer()
+    @ObservationIgnored private lazy var synthesizer: AVSpeechSynthesizer = {
+        let speaker = AVSpeechSynthesizer()
+        speaker.usesApplicationAudioSession = true
+        speaker.delegate = self
+        return speaker
+    }()
     private let lease = NovaPlaybackLease()
-    private var audioActive = false
+    private var playbackID: UUID?
 
-    override init() {
-        super.init()
-        synthesizer.usesApplicationAudioSession = true
-        synthesizer.delegate = self
-    }
+    nonisolated private static let defaultVoice: AVSpeechSynthesisVoice? = {
+        let voices = AVSpeechSynthesisVoice.speechVoices().filter { $0.language == "en-US" }
+        return voices.first { $0.quality == .premium }
+            ?? voices.first { $0.quality == .enhanced }
+            ?? AVSpeechSynthesisVoice(language: "en-US")
+    }()
 
     func play(_ text: String, rate: NovaSpeechRate, voice: String?) {
         stop()
-        let session = AVAudioSession.sharedInstance()
-        do {
-            try session.setCategory(.playback, mode: .spokenAudio, options: [.duckOthers])
-            try session.setActive(true)
-            audioActive = true
-            let utterance = AVSpeechUtterance(string: text)
-            utterance.rate = rate.value
-            if let voice { utterance.voice = AVSpeechSynthesisVoice(identifier: voice) }
-            lease.begin(ObjectIdentifier(utterance))
-            isSpeaking = true
-            synthesizer.speak(utterance)
-        } catch {
-            message = "Audio couldn’t start. You can read the reply in the conversation."
+        let id = UUID()
+        playbackID = id
+        isSpeaking = true
+        // Queue behind any microphone teardown. A stop during setup invalidates
+        // this request before it can enqueue an utterance.
+        SpeechHardware.queue.async { [weak self] in
+            do {
+                let session = AVAudioSession.sharedInstance()
+                try session.setCategory(.playback, mode: .spokenAudio, options: [.duckOthers])
+                try session.setActive(true)
+                let selected = voice.flatMap { AVSpeechSynthesisVoice(identifier: $0) }
+                    ?? Self.defaultVoice
+                Task { @MainActor [weak self] in
+                    guard let self, self.playbackID == id else { return }
+                    let utterance = AVSpeechUtterance(string: text)
+                    utterance.rate = rate.value
+                    utterance.voice = selected
+                    self.lease.begin(ObjectIdentifier(utterance))
+                    self.synthesizer.speak(utterance)
+                }
+            } catch {
+                Task { @MainActor [weak self] in
+                    guard let self, self.playbackID == id else { return }
+                    self.releaseSession()
+                    self.message = "Audio couldn’t start. You can read the reply in the conversation."
+                }
+            }
         }
     }
 
     func stop() {
         lease.end()
-        synthesizer.stopSpeaking(at: .immediate)
+        if isSpeaking { synthesizer.stopSpeaking(at: .immediate) }
         message = nil
         releaseSession()
     }
 
     private func releaseSession() {
         isSpeaking = false
-        guard audioActive else { return }
-        audioActive = false
-        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        guard playbackID != nil else { return }
+        playbackID = nil
+        SpeechHardware.queue.async {
+            try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        }
     }
 
     nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
@@ -177,13 +199,19 @@ final class NovaAudio {
 #if DEBUG
 @MainActor @Observable
 private final class NovaFixtureRecognition: NovaRecognition {
-    let text = ""
-    let message: String? = nil
+    var text = ""
+    var message: String?
     var recording = false
     let finishing = false
     func startCapture() async { recording = true }
-    func clearTranscript() {}
-    func finish() { recording = false }
+    func clearTranscript() { text = ""; message = nil }
+    func finish() {
+        if ProcessInfo.processInfo.arguments.contains("--nova-partial-error-test") {
+            text = "Add two oat milks to groceries"
+            message = "Dictation paused. Review your words before sending."
+        }
+        recording = false
+    }
     func stop() { recording = false }
 }
 

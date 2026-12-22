@@ -9,11 +9,8 @@ final class ShoppingSpeech {
     var message: String?
     var recording = false
     private(set) var finishing = false
-    private var engine = AVAudioEngine()
-    private var request: SFSpeechAudioBufferRecognitionRequest?
+    private var microphone: SpeechMicrophone?
     private var task: SFSpeechRecognitionTask?
-    private var hasTap = false
-    private var audioActive = false
     private var generation = UUID()
     private var startingID: UUID?
     private var finishTimeout: Task<Void, Never>?
@@ -36,29 +33,20 @@ final class ShoppingSpeech {
         guard let recognizer = SFSpeechRecognizer(locale: Locale(identifier: "en-US")), recognizer.isAvailable, recognizer.supportsOnDeviceRecognition else {
             message = "On-device speech is unavailable. Type your details or use keyboard dictation."; return
         }
-        stop()
         text = existingText.trimmingCharacters(in: .whitespacesAndNewlines)
         alternatives = []
         message = nil
-        begin(recognizer, context: Array(context.prefix(100)), singlePhrase: singlePhrase)
+        await begin(recognizer, context: Array(context.prefix(100)), singlePhrase: singlePhrase)
     }
-    private func begin(_ recognizer: SFSpeechRecognizer, context: [String], singlePhrase: Bool) {
+    private func begin(_ recognizer: SFSpeechRecognizer, context: [String], singlePhrase: Bool) async {
+        let generation = self.generation
+        let capture = SpeechMicrophone()
+        microphone = capture
         do {
-            try AVAudioSession.sharedInstance().setCategory(.playAndRecord, mode: .measurement, options: .duckOthers)
-            try AVAudioSession.sharedInstance().setActive(true)
-            audioActive = true
-            let request = SFSpeechAudioBufferRecognitionRequest()
-            request.requiresOnDeviceRecognition = true; request.shouldReportPartialResults = true
-            request.taskHint = singlePhrase ? .search : .dictation
-            request.contextualStrings = context
-            request.addsPunctuation = false
-            self.request = request
-            let node = engine.inputNode
-            let format = node.outputFormat(forBus: 0)
-            guard format.sampleRate > 0, format.channelCount > 0 else { throw CocoaError(.featureUnsupported) }
-            node.installTap(onBus: 0, bufferSize: 1024, format: format) { buffer, _ in request.append(buffer) }
-            hasTap = true; engine.prepare(); try engine.start(); recording = true
-            let generation = self.generation
+            let request = try await capture.start(context: context, singlePhrase: singlePhrase)
+            guard self.generation == generation else { return }
+            guard !Task.isCancelled else { stop(); return }
+            recording = true
             // New recognition tasks and post-pause utterances append to the
             // committed transcript. Revisions within an utterance replace only it.
             var committed = text
@@ -90,28 +78,33 @@ final class ShoppingSpeech {
                         // user taps stop; carry the completed words into the next task.
                         self.endCapture()
                         self.generation = UUID()
-                        self.begin(recognizer, context: context, singlePhrase: false)
+                        await self.begin(recognizer, context: context, singlePhrase: false)
                     } else if error != nil {
                         TenderTrace.point(.speech, outcome: .failed)
                         self.stop()
-                        self.message = "Dictation paused. Your words are kept; tap the microphone to continue."
+                        self.message = singlePhrase
+                            ? "Dictation paused. Your words are kept; review them before sending or try again."
+                            : "Dictation paused. Your words are kept; tap the microphone to continue."
                     }
                 }
             }
-        } catch { stop(); message = "Couldn’t start the microphone. Your text is kept; try typing or dictate again." }
+        } catch {
+            guard self.generation == generation else { return }
+            stop()
+            message = "Couldn’t start the microphone. Your text is kept; try typing or dictate again."
+        }
     }
     private func endCapture() {
-        engine.stop()
-        if hasTap { engine.inputNode.removeTap(onBus: 0); hasTap = false }
-        request?.endAudio(); task?.cancel(); task = nil; request = nil
+        microphone?.stop()
+        microphone = nil
+        task?.cancel()
+        task = nil
     }
     func finish() {
         guard recording, !finishing else { return }
         finishing = true
         recording = false
-        engine.stop()
-        if hasTap { engine.inputNode.removeTap(onBus: 0); hasTap = false }
-        request?.endAudio()
+        microphone?.finish()
         task?.finish()
         finishTimeout = Task { [weak self] in
             do { try await Task.sleep(for: .seconds(1.5)) } catch { return }
@@ -123,9 +116,72 @@ final class ShoppingSpeech {
         generation = UUID()
         finishTimeout?.cancel(); finishTimeout = nil
         endCapture(); recording = false; finishing = false
-        if audioActive {
-            try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
-            audioActive = false
+    }
+}
+
+// A single FIFO orders hardware startup and shutdown, even if Nova is closed
+// and immediately reopened. Engine and tap state are confined to this queue.
+enum SpeechHardware {
+    static let queue = DispatchQueue(label: "com.sean.tender.speech", qos: .userInitiated)
+}
+
+private final class SpeechMicrophone: @unchecked Sendable {
+    private var engine: AVAudioEngine?
+    private var request: SFSpeechAudioBufferRecognitionRequest?
+    private var active = false
+
+    func start(context: [String], singlePhrase: Bool) async throws -> SFSpeechAudioBufferRecognitionRequest {
+        try await withCheckedThrowingContinuation { continuation in
+            SpeechHardware.queue.async { [self] in
+                do {
+                    let session = AVAudioSession.sharedInstance()
+                    try session.setCategory(.playAndRecord, mode: .measurement, options: .duckOthers)
+                    try session.setActive(true)
+                    active = true
+                    let request = SFSpeechAudioBufferRecognitionRequest()
+                    request.requiresOnDeviceRecognition = true
+                    request.shouldReportPartialResults = true
+                    request.taskHint = singlePhrase ? .search : .dictation
+                    request.contextualStrings = context
+                    request.addsPunctuation = false
+                    let engine = AVAudioEngine()
+                    let node = engine.inputNode
+                    let format = node.outputFormat(forBus: 0)
+                    guard format.sampleRate > 0, format.channelCount > 0 else {
+                        throw CocoaError(.featureUnsupported)
+                    }
+                    node.installTap(onBus: 0, bufferSize: 1024, format: format) { buffer, _ in
+                        request.append(buffer)
+                    }
+                    self.engine = engine
+                    self.request = request
+                    engine.prepare()
+                    try engine.start()
+                    continuation.resume(returning: request)
+                } catch {
+                    release()
+                    continuation.resume(throwing: error)
+                }
+            }
         }
     }
+
+    private func endInput() {
+        engine?.stop()
+        engine?.inputNode.removeTap(onBus: 0)
+        engine = nil
+        request?.endAudio()
+        request = nil
+    }
+
+    private func release() {
+        endInput()
+        if active {
+            try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+            active = false
+        }
+    }
+
+    func finish() { SpeechHardware.queue.async { self.endInput() } }
+    func stop() { SpeechHardware.queue.async { self.release() } }
 }
