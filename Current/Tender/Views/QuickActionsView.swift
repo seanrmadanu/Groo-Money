@@ -43,9 +43,9 @@ private struct SubscriptionCaptureView: View {
     @State private var reviewing = false
 
     var body: some View {
-        Form {
+        PaperForm {
             Section {
-                TextField("Subscription or trial details", text: $text, axis: .vertical)
+                TextField("Subscription or trial details", text: $text, prompt: .hint("Subscription or trial details"), axis: .vertical)
                     .lineLimit(3...6)
                     .focused($inputFocused)
                     .disabled(speech.recording)

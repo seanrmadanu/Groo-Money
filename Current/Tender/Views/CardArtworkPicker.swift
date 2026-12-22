@@ -5,70 +5,113 @@ struct CardArtworkPicker: View {
     let accountID: UUID
     private var account: Account? { store.ledger.accounts.first { $0.id == accountID } }
     private var catalog: CardArtworkCatalog { CardArtworkLibrary.catalog }
+
+    /// What the account's card shows now, in words.
+    static func designName(for account: Account, catalog: CardArtworkCatalog) -> String {
+        if let artwork = catalog.artwork(for: account) { return artwork.productName }
+        return NatureCardDesign.design(for: account)?.title ?? "Standard display"
+    }
+
     var body: some View {
-        List {
+        PaperScreen {
             if let account {
-                Section {
-                    Text(account.name).font(.headline)
-                    LabeledContent("Current design", value: catalog.artwork(for: account)?.productName ?? "Standard display")
-                    if let id = account.cardArtworkID, !catalog.choices(for: account).contains(where: { $0.id == id }) {
+                VStack(alignment: .leading, spacing: 5) {
+                    Text(account.name).font(.headline).foregroundStyle(Ink.heading)
+                    Text("Current design: " + Self.designName(for: account, catalog: catalog)).font(.subheadline).foregroundStyle(Ink.muted)
+                    if let id = account.cardArtworkID, NatureCardDesign(id: id) == nil, !catalog.choices(for: account).contains(where: { $0.id == id }) {
                         Text("Your selected design is no longer available. Choose another design or use the standard display.")
-                            .font(.footnote).foregroundStyle(.secondary)
+                            .font(.footnote).foregroundStyle(Ink.warning)
                     }
                 }
-                Section {
-                    option("Automatic", subtitle: catalog.automaticArtwork(for: account)?.productName ?? "Use original artwork when an exact match is available.",
-                           selected: account.cardArtworkID == nil && account.usesStandardCardDisplay != true,
-                           choice: .automatic, identifier: "card-artwork-automatic")
-                    option("Standard display", subtitle: "Show the account name and available balance.", selected: account.usesStandardCardDisplay == true,
-                           choice: .standard, identifier: "card-artwork-standard")
-                }
-                let choices = catalog.choices(for: account)
-                if choices.isEmpty {
-                    Section {
-                        Label("Original artwork isn’t available for this bank yet.", systemImage: "creditcard")
-                        Text("Your card will use the standard display until a matching design is available.")
-                            .font(.footnote).foregroundStyle(.secondary)
+                ForEach(NatureCardDesign.Group.allCases) { group in
+                    section(group.rawValue) {
+                        PaperRows(items: group.designs) { design in natureRow(design, account: account) }
                     }
-                } else {
-                    Section {
-                        ForEach(choices) { art in
-                            Button {
-                                _ = store.update { try $0.chooseCardArtwork(.artwork(art.id), accountID: accountID, catalog: catalog) }
-                            } label: {
-                                VStack(alignment: .leading, spacing: 12) {
-                                    CardArtworkThumbnail(artwork: art)
-                                    HStack {
-                                        Text(art.productName).foregroundStyle(.primary)
-                                        Spacer()
-                                        if account.cardArtworkID == art.id && account.usesStandardCardDisplay != true {
-                                            Image(systemName: "checkmark.circle.fill").foregroundStyle(Ink.green)
-                                        }
-                                    }
-                                }.padding(.vertical, 8)
-                            }.buttonStyle(.plain)
-                                .accessibilityLabel(art.productName + (account.cardArtworkID == art.id ? ", selected" : ""))
-                                .accessibilityIdentifier("card-artwork-" + art.id)
+                }
+                section("Other choices") {
+                    option("Automatic", subtitle: catalog.automaticArtwork(for: account)?.productName ?? "Use original artwork when an exact match is available, or \(NatureCardDesign.automatic(for: account).title).",
+                           selected: account.cardArtworkID == nil && account.usesStandardCardDisplay != true, identifier: "card-artwork-automatic") {
+                        choose(.automatic, for: account)
+                    }
+                    PaperDivider()
+                    option("Standard display", subtitle: account.isCash == true ? "Show the banknote and available balance." : "Show the account name and available balance.",
+                           selected: account.usesStandardCardDisplay == true, identifier: "card-artwork-standard") {
+                        choose(.standard, for: account)
+                    }
+                }
+                if account.isCash != true {
+                    let choices = catalog.choices(for: account)
+                    section(account.bankDetails?.institutionName ?? "Bank designs") {
+                        if choices.isEmpty {
+                            Text("Original artwork isn’t available for this bank yet.").font(.subheadline).foregroundStyle(Ink.muted).padding(.vertical, 14)
+                        } else {
+                            PaperRows(items: choices) { artworkRow($0, account: account) }
                         }
-                    } header: { Text(account.bankDetails?.institutionName ?? "Card designs") }
-                    footer: { Text("Choose the design that matches your card. A checking account name alone can’t identify its debit card design.") }
+                    }
                 }
             }
-        }.paperForm().navigationTitle("Card design").navigationBarTitleDisplayMode(.inline)
+        }.navigationTitle("Card design")
     }
-    private func option(_ title: String, subtitle: String, selected: Bool, choice: CardArtworkChoice, identifier: String) -> some View {
-        Button {
-            _ = store.update { try $0.chooseCardArtwork(choice, accountID: accountID, catalog: catalog) }
+
+    private func section<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 9) {
+            Text(title.uppercased()).font(.footnote.weight(.semibold)).tracking(0.8).foregroundStyle(Ink.muted)
+                .padding(.leading, 4).accessibilityLabel(title).accessibilityAddTraits(.isHeader)
+            VStack(alignment: .leading, spacing: 0, content: content).padding(.horizontal, 16).padding(.vertical, 4)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Ink.card, in: RoundedRectangle(cornerRadius: 20))
+                .overlay { RoundedRectangle(cornerRadius: 20).strokeBorder(Ink.rule).allowsHitTesting(false) }
+        }
+    }
+    private func natureRow(_ design: NatureCardDesign, account: Account) -> some View {
+        let selected = account.cardArtworkID == design.id && account.usesStandardCardDisplay != true
+        return Button { _ = store.update { try $0.chooseCardDesign(design, accountID: accountID) } } label: {
+            HStack(spacing: 12) {
+                Image(design.assetName).resizable().scaledToFill().frame(width: 72, height: 46)
+                    .clipShape(RoundedRectangle(cornerRadius: 11))
+                Text(design.title).foregroundStyle(Ink.green)
+                Spacer(minLength: 8)
+                if selected { check }
+            }.padding(.vertical, 8).frame(minHeight: 62).contentShape(Rectangle())
+        }.buttonStyle(.plain).accessibilityElement(children: .ignore).accessibilityAddTraits(.isButton)
+            .accessibilityLabel(design.title + (selected ? ", selected" : "")).accessibilityIdentifier("card-design-" + design.rawValue)
+    }
+    private func artworkRow(_ art: CardArtwork, account: Account) -> some View {
+        let selected = account.cardArtworkID == art.id && account.usesStandardCardDisplay != true
+        return Button {
+            _ = store.update { try $0.chooseCardArtwork(.artwork(art.id), accountID: accountID, catalog: catalog) }
         } label: {
             HStack(spacing: 12) {
-                VStack(alignment: .leading, spacing: 5) {
-                    Text(title).foregroundStyle(.primary)
-                    Text(subtitle).font(.footnote).foregroundStyle(.secondary)
+                CardArtworkThumbnail(artwork: art).frame(width: 72, height: 46)
+                Text(art.productName).foregroundStyle(Ink.green)
+                Spacer(minLength: 8)
+                if selected { check }
+            }.padding(.vertical, 8).frame(minHeight: 62).contentShape(Rectangle())
+        }.buttonStyle(.plain)
+            .accessibilityLabel(art.productName + (selected ? ", selected" : ""))
+            .accessibilityIdentifier("card-artwork-" + art.id)
+    }
+    private func option(_ title: String, subtitle: String, selected: Bool, identifier: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(title).foregroundStyle(Ink.green)
+                    Text(subtitle).font(.footnote).foregroundStyle(Ink.muted).multilineTextAlignment(.leading)
                 }
                 Spacer(minLength: 8)
-                if selected { Image(systemName: "checkmark.circle.fill").foregroundStyle(Ink.green) }
-            }.frame(minHeight: 44)
+                if selected { check }
+            }.padding(.vertical, 10).frame(minHeight: 56).contentShape(Rectangle())
         }.buttonStyle(.plain).accessibilityLabel(title + (selected ? ", selected" : "")).accessibilityIdentifier(identifier)
+    }
+    private var check: some View { Image(systemName: "checkmark").font(.body.weight(.semibold)).foregroundStyle(Ink.accent) }
+    private func choose(_ choice: CardArtworkChoice, for account: Account) {
+        if account.isCash == true {
+            var standard = false
+            if case .standard = choice { standard = true }
+            _ = store.update { try $0.resetCashCardDesign(standard: standard, accountID: accountID) }
+        } else {
+            _ = store.update { try $0.chooseCardArtwork(choice, accountID: accountID, catalog: catalog) }
+        }
     }
 }
 
@@ -76,7 +119,7 @@ struct CardArtworkThumbnail: View {
     let artwork: CardArtwork
     var body: some View {
         Image(artwork.assetName).resizable().scaledToFit()
-            .clipShape(RoundedRectangle(cornerRadius: 16))
+            .clipShape(RoundedRectangle(cornerRadius: 8))
             .accessibilityLabel(artwork.issuer + " " + artwork.productName + " artwork")
     }
 }

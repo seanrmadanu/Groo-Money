@@ -50,7 +50,7 @@ struct FixedExpenseForm: View {
     private var cleaned: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var currentMonth: Date { store.ledger.month(calendar: MonthlyBudgetPlan.calendar).start }
     var body: some View {
-        Form {
+        PaperForm {
             Section {
                 TenderField("Name, such as Rent", text: $name).accessibilityIdentifier("fixed-expense-name")
                 TenderField("Monthly amount (USD)", text: $amount, numeric: true).accessibilityIdentifier("fixed-expense-amount")
@@ -169,7 +169,7 @@ struct MonthlyPaymentsReview: View {
                     }
                 }
                 AmountRow(label: "Posted spending", amount: entries.reduce(0) { $0 + $1.amount })
-                Text("Review purchases individually, choose an envelope, or link a fixed expense. Transfers, credits and pending bank entries are excluded. Matching a manual receipt keeps it from being counted twice.").font(.footnote).foregroundStyle(.secondary)
+                Text("Review purchases individually, choose an envelope, or link a fixed expense. Transfers, credits and pending bank entries are excluded. Matching a manual receipt keeps it from being counted twice.").font(.footnote).foregroundStyle(Ink.muted)
                 if !suggestions.isEmpty {
                     Button("Apply \(suggestions.count) suggested categories") {
                         var count = 0
@@ -179,7 +179,7 @@ struct MonthlyPaymentsReview: View {
                 }
                 if let result { Text(result).font(.footnote).foregroundStyle(Ink.green) }
             }.paperListRows()
-            Section("Purchases") {
+            Section(caps: "Purchases") {
                 if entries.isEmpty { Text("No posted purchases in this month.") }
                 ForEach(entries) { entry in
                     Button { open(entry) } label: {
@@ -187,10 +187,10 @@ struct MonthlyPaymentsReview: View {
                             VStack(alignment: .leading, spacing: 5) {
                                 Text(entry.merchant).font(.headline)
                                 AssistantBadge(origin: entry.assistantOrigin, edited: entry.assistantLastEdit)
-                                Text(entry.date.formatted(.dateTime.day().month(.wide).year())).font(.caption).foregroundStyle(.secondary)
+                                Text(entry.date.formatted(.dateTime.day().month(.wide).year())).font(.caption).foregroundStyle(Ink.muted)
                                 if let fixed = store.ledger.fixedExpenses(at: entry.date, includeArchived: true).first(where: { $0.id == entry.fixedExpenseID }) { Text("Fixed expense · " + fixed.name).font(.caption).foregroundStyle(Ink.green) }
                                 else if let category = store.ledger.categories.first(where: { $0.id == entry.categoryID }) {
-                                    Text(entry.expenseID == nil ? "Suggested: " + category.name : category.name).font(.caption).foregroundStyle(.secondary)
+                                    Text(entry.expenseID == nil ? "Suggested: " + category.name : category.name).font(.caption).foregroundStyle(Ink.muted)
                                 }
                                 else { Text("Choose an envelope").font(.caption).foregroundStyle(Ink.warning) }
                             }

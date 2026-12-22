@@ -11,7 +11,7 @@ struct VoiceModeView: View {
     var initialRequest: TenderVoiceRequest.Input? = nil
     var onHome: (() -> Void)? = nil
     var embeddedMessages: Binding<Bool>? = nil
-    var embeddedCaptureToggle: UUID? = nil
+    var onBarHeight: ((CGFloat) -> Void)? = nil
     var closeInline: (() -> Void)? = nil
     @Environment(\.accessibilityReduceTransparency) private var solid
 
@@ -40,7 +40,8 @@ struct VoiceModeView: View {
     @State private var opening = false
     @State private var nearBottom = true
     @State private var scrollRequest = UUID()
-    @State private var novaOrbFrame = CGRect.zero
+    @State private var showsReply = false
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
 
     private let examples = ["Account balances", "Spending this month", "My groceries", "Add two oat milks to groceries"]
     private var spokenReplies: Bool { speechPreference ?? firstRequestWasVoice ?? false }
@@ -91,26 +92,16 @@ struct VoiceModeView: View {
     }
 
     var body: some View {
-        VStack(spacing: 0) {
+        Group {
             if let embeddedMessages {
-                if embeddedMessages.wrappedValue {
-                    NavigationStack { conversationScreen }
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                } else {
-                    compactVoiceStatus
-                }
+                compactNova
+                    .sheet(isPresented: embeddedMessages) {
+                        NavigationStack { conversationScreen }
+                            .environment(\.paletteMood, .dusk)
+                            .presentationDetents([.large]).presentationDragIndicator(.visible).presentationCornerRadius(28)
+                    }
             } else {
-                conversationScreen
-            }
-        }
-        .sheet(item: $settings) { item in
-            switch item {
-            case .shortcuts: NovaShortcutsSheet(aliases: $aliases)
-            case .speech:
-                NovaSpeechSettings(
-                    spokenReplies: Binding(get: { spokenReplies }, set: { setSpeaking($0) }),
-                    rate: $rate, voiceID: $voiceID, preview: { play("Hi, I’m Nova. What would you like to check?") }
-                )
+                conversationScreen.environment(\.paletteMood, .dusk)
             }
         }
         .onAppear { visible = true }
@@ -150,10 +141,6 @@ struct VoiceModeView: View {
             do { try await Task.sleep(for: .seconds(timeout)) } catch { return }
             audio.finishCapture()
         }
-        .onChange(of: embeddedCaptureToggle) { _, _ in
-            guard isEmbedded, canInteract else { return }
-            toggleListening()
-        }
         .onChange(of: embeddedMessages?.wrappedValue) { _, shown in
             if shown == true {
                 // Switching to text retains the current draft but releases the microphone.
@@ -164,88 +151,209 @@ struct VoiceModeView: View {
                 command = nil
             }
         }
-        .onChange(of: proposal != nil) { _, needsReview in
-            if needsReview { embeddedMessages?.wrappedValue = true }
-        }
-        .onChange(of: suggestedRoute != nil) { _, needsReview in
-            if needsReview { embeddedMessages?.wrappedValue = true }
+        .task(id: ReplyTimer(reply: latestReply?.id, busy: replyNeedsAttention)) {
+            guard isEmbedded, latestReply != nil else { return }
+            showsReply = true
+            guard !replyNeedsAttention, !voiceOver else { return }
+            do { try await Task.sleep(for: .seconds(9)) } catch { return }
+            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.25)) { showsReply = false }
         }
     }
+
+    /// A question, a suggestion or speech in progress keeps the reply on screen.
+    private var replyNeedsAttention: Bool { proposal != nil || suggestedRoute != nil || audio.isSpeaking || saving }
+    private struct ReplyTimer: Equatable { let reply: UUID?; let busy: Bool }
 
     private var conversationScreen: some View {
         VStack(spacing: 0) {
             header
-            PaperDivider()
             chat
         }
-        .background {
-            PaperBackground()
-                .environment(\.novaWeaveOrigin, !isEmbedded && wakeListening && !novaOrbFrame.isEmpty
-                    ? CGPoint(x: novaOrbFrame.midX, y: novaOrbFrame.midY) : nil)
-        }
+        .background { DuskSky() }
         .safeAreaInset(edge: .bottom, spacing: 0) { composer }
         .navigationTitle("Nova")
         .navigationBarTitleDisplayMode(.inline)
+        .toolbarBackground(.hidden, for: .navigationBar)
         .toolbar {
-            if !isEmbedded {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Close") {
-                        visible = false
-                        clearChat()
-                        dismiss()
-                    }
-                    .frame(minHeight: 44)
+            ToolbarItem(placement: .cancellationAction) {
+                Button("Close") {
+                    if isEmbedded { embeddedMessages?.wrappedValue = false; return }
+                    visible = false
+                    clearChat()
+                    dismiss()
                 }
+                .frame(minHeight: 44)
+                .accessibilityIdentifier("nova-chat-close")
+            }
+            ToolbarItem(placement: .principal) {
+                Text("Nova").font(.headline).foregroundStyle(Ink.heading).accessibilityAddTraits(.isHeader)
             }
             ToolbarItem(placement: .primaryAction) { settingsMenu }
         }
+        .tint(Ink.heading)
         .navigationDestination(isPresented: $opening) {
-            if let command { destination(for: command) }
+            if let command { destination(for: command).environment(\.paletteMood, .green) }
+        }
+        .sheet(item: $settings) { item in
+            Group {
+                switch item {
+                case .shortcuts: NovaShortcutsSheet(aliases: $aliases)
+                case .speech:
+                    NovaSpeechSettings(
+                        spokenReplies: Binding(get: { spokenReplies }, set: { setSpeaking($0) }),
+                        rate: $rate, voiceID: $voiceID, preview: { play("Hi, I’m Nova. What would you like to check?") }
+                    )
+                }
+            }.environment(\.paletteMood, .green)
         }
     }
 
-    private var compactVoiceStatus: some View {
-        HStack(spacing: 0) {
-            Button(action: toggleListening) {
-                AssistantOrb(size: 29, isPlaying: audio.isCapturing || audio.isSpeaking)
-                    .frame(width: 48, height: 56).contentShape(Rectangle())
+    // MARK: Nova over the app
+
+    private var barStatus: String {
+        if proposal != nil && !audio.isCapturing { return saving ? "Saving…" : "Check this first" }
+        switch status {
+        case "Ready": return "Tap to talk"
+        case "Listening", "Thinking", "Speaking": return status + "…"
+        default: return status
+        }
+    }
+    private var heard: String {
+        if audio.isCapturing { return audio.transcript }
+        return conversation.last { $0.user }?.text ?? ""
+    }
+    private var cardIsVisible: Bool {
+        guard embeddedMessages?.wrappedValue != true else { return false }
+        return (audio.isCapturing && !audio.transcript.isEmpty) || audio.message != nil || interpretation != nil
+            || replyNeedsAttention || (showsReply && latestReply != nil)
+    }
+
+    private var compactNova: some View {
+        VStack(spacing: 10) {
+            if cardIsVisible { replyCard.transition(.opacity.combined(with: .offset(y: reduceMotion ? 0 : 12))) }
+            novaBar.onGeometryChange(for: CGFloat.self) { $0.size.height } action: { onBarHeight?($0) }
+        }
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.22), value: cardIsVisible)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.22), value: proposal != nil)
+    }
+
+    private var replyCard: some View {
+        let shape = RoundedRectangle(cornerRadius: 22)
+        return ViewThatFits(in: .vertical) {
+            replyContent
+            ScrollView { replyContent }.scrollBounceBehavior(.basedOnSize)
+        }
+        .background { shape.fill(Ink.card).shadow(color: Tone.shade, radius: 12, y: 5) }
+        .overlay { shape.strokeBorder(Color(fixed: 0x7EB0D6, 0.45)).allowsHitTesting(false) }
+        .clipShape(shape)
+        .frame(maxWidth: 550).padding(.horizontal, 12)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("nova-reply-card")
+    }
+
+    private var replyContent: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if !heard.isEmpty {
+                Text("“\(heard)”").font(.subheadline).foregroundStyle(Ink.muted).accessibilityIdentifier("nova-heard")
             }
-            .buttonStyle(.plain)
+            if let message = audio.message {
+                Text(message).font(.subheadline).foregroundStyle(Ink.warning)
+            }
+            if let latestReply, !audio.isCapturing, interpretation == nil {
+                if let interpretation = latestReply.interpretation {
+                    Text("Interpreted as \(interpretation)").font(.footnote.weight(.semibold)).foregroundStyle(Ink.muted)
+                }
+                HStack(alignment: .top, spacing: 4) {
+                    Text(latestReply.text).font(.callout).foregroundStyle(Ink.heading)
+                        .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
+                        .accessibilityIdentifier("nova-reply")
+                    muteButton.padding(.top, -8).padding(.trailing, -8).padding(.bottom, -8)
+                }
+            }
+            if let proposal {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(proposal.change.title).font(.subheadline.weight(.semibold)).foregroundStyle(Ink.heading)
+                    Text(proposal.change.detail).font(.subheadline).foregroundStyle(Ink.green)
+                }.padding(12).frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Ink.periodControl, in: RoundedRectangle(cornerRadius: 14))
+                    .accessibilityElement(children: .combine).accessibilityIdentifier("nova-proposal")
+                HStack(spacing: 8) {
+                    Button { Task { await save() } } label: { choice("Save", fill: Ink.action, text: Ink.onAction) }
+                        .accessibilityIdentifier("voice-save")
+                    Button(action: cancelProposal) { choice("Don’t save", fill: Ink.periodControl, text: Ink.heading) }
+                        .accessibilityIdentifier("voice-dont-save")
+                }.buttonStyle(.plain).disabled(saving)
+            } else if let suggestedRoute {
+                Button { apply(suggestedRoute.command) } label: { choice(suggestedRoute.title, fill: Ink.action, text: Ink.onAction) }
+                    .buttonStyle(.plain).accessibilityIdentifier("voice-open-suggestion")
+            }
+        }.padding(16).frame(maxWidth: .infinity, alignment: .leading)
+    }
+    private func choice(_ title: String, fill: Color, text: Color) -> some View {
+        Text(title).font(.headline).multilineTextAlignment(.center).foregroundStyle(text)
+            .padding(.horizontal, 12).padding(.vertical, 8)
+            .frame(maxWidth: .infinity, minHeight: 44).background(fill, in: RoundedRectangle(cornerRadius: 22)).contentShape(Rectangle())
+    }
+    private var muteButton: some View {
+        iconButton(spokenReplies || audio.isSpeaking ? "Mute replies" : "Unmute replies",
+                   icon: spokenReplies || audio.isSpeaking ? "speaker.wave.2" : "speaker.slash") {
+            setSpeaking(!(spokenReplies || audio.isSpeaking))
+        }
+    }
+
+    private var novaBar: some View {
+        HStack(spacing: 6) {
+            Button(action: toggleListening) {
+                HStack(spacing: 10) {
+                    AssistantOrb(size: 50, isPlaying: audio.isCapturing || audio.isSpeaking || interpretation != nil)
+                        .overlay { Circle().strokeBorder(Color(fixed: 0x7EB0D6, audio.isListening ? 0.95 : 0.4), lineWidth: audio.isListening ? 2.5 : 1) }
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("Nova").font(.headline).foregroundStyle(Ink.heading).accessibilityHidden(true)
+                        Text(barStatus).font(.subheadline).foregroundStyle(Ink.muted).accessibilityHidden(true)
+                    }.lineLimit(1).minimumScaleFactor(0.6)
+                    Spacer(minLength: 0)
+                }.frame(minHeight: 56).contentShape(Rectangle())
+            }
             .accessibilityLabel("Nova")
             .accessibilityHint("Start or stop listening")
             .accessibilityIdentifier("nova-capture-toggle")
-            VStack(alignment: .leading, spacing: 2) {
-                Text(wakeListening ? "Nova is listening" : status)
-                    .font(.subheadline.weight(.semibold))
+            .overlay(alignment: .bottomLeading) {
+                // Spoken status, kept apart from the button so changes can be found and read.
+                Text(barStatus).font(.subheadline).foregroundStyle(.clear).lineLimit(1).padding(.leading, 60).allowsHitTesting(false)
+                    .accessibilityLabel(wakeListening ? "Nova is listening" : barStatus)
+                    .accessibilityAddTraits(.updatesFrequently)
                     .accessibilityIdentifier("nova-status")
-                if let message = audio.message {
-                    Text(message).font(.caption).foregroundStyle(Ink.muted).lineLimit(2)
-                } else if status == "Ready", let latestReply {
-                    Text(latestReply.text).font(.caption).foregroundStyle(Ink.muted).lineLimit(2)
-                } else if status == "Ready" {
-                    Text("Tap Nova to speak.").font(.caption).foregroundStyle(Ink.muted)
-                }
             }
-            Spacer(minLength: 0)
-            iconButton(spokenReplies || audio.isSpeaking ? "Mute replies" : "Unmute replies",
-                       icon: spokenReplies || audio.isSpeaking ? "speaker.wave.2" : "speaker.slash") {
-                setSpeaking(!(spokenReplies || audio.isSpeaking))
-            }
-            iconButton("Message", icon: "bubble.left") { embeddedMessages?.wrappedValue = true }
+            barButton("Message", icon: "text.bubble") { embeddedMessages?.wrappedValue = true }
                 .accessibilityIdentifier("nova-message-toggle")
-            iconButton("Close", icon: "xmark") { closeInline?() }
+            barButton("Close", icon: "xmark") { closeInline?() }
                 .accessibilityIdentifier("nova-close")
         }
-        .foregroundStyle(Ink.heading)
-        .frame(minHeight: 56)
-        .padding(5)
-        .padding(.trailing, 6)
-        .dockGlass(Capsule(), solid: solid)
-        .shadow(color: .black.opacity(0.18), radius: 12, y: 5)
+        .buttonStyle(.plain)
+        .padding(.leading, 8).padding(.trailing, 6).frame(minHeight: 70)
+        .background(solid ? Ink.card : Ink.bar, in: Capsule())
+        .overlay { Capsule().strokeBorder(Color(fixed: 0x7EB0D6, 0.6)).allowsHitTesting(false) }
+        .background { Capsule().inset(by: -4).fill(Color(fixed: 0x6096C4, 0.18)) }
+        .shadow(color: Tone.shade, radius: 11, y: 5)
         .frame(maxWidth: 550)
         .padding(.horizontal, 12).padding(.vertical, 5)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("nova-inline-status")
+    }
+    private func barButton(_ name: String, icon: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            VStack(spacing: 3) {
+                Image(systemName: icon).font(.system(size: 18, weight: .semibold)).frame(height: 22)
+                Text(name).font(.caption2.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.6).dynamicTypeSize(...DynamicTypeSize.xxLarge)
+            }.foregroundStyle(Ink.heading).padding(.horizontal, 4).frame(width: 64, height: 56)
+                .background(Ink.raised, in: Capsule()).contentShape(Capsule())
+        }.accessibilityLabel(name).accessibilityShowsLargeContentViewer { Label(name, systemImage: icon) }
+    }
+
+    private func cancelProposal() {
+        guard !saving else { return }
+        proposal = nil
+        reply("Cancelled. No change was saved.")
     }
 
     private func toggleListening() {
@@ -260,7 +368,6 @@ struct VoiceModeView: View {
             AssistantOrb(size: 50, isPlaying: audio.isListening || audio.isSpeaking || interpretation != nil)
                 .scaleEffect(wakeListening && !reduceMotion ? 1.12 : 1)
                 .animation(reduceMotion ? nil : .easeOut(duration: 0.25), value: wakeListening)
-                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { novaOrbFrame = $0 }
             VStack(alignment: .leading, spacing: 3) {
                 Text(wakeListening && !isEmbedded ? "Nova is listening" : status)
                     .font(.subheadline.weight(.semibold))
@@ -286,9 +393,14 @@ struct VoiceModeView: View {
                 setSpeaking(!(spokenReplies || audio.isSpeaking))
             }
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 5)
-        .background(Ink.card)
+        .padding(.horizontal, 12)
+        .padding(.top, 8).padding(.bottom, 11)
+        .background {
+            RoundedRectangle(cornerRadius: 22).fill(Color(fixed: 0xDDF45B))
+            RoundedRectangle(cornerRadius: 22).fill(Ink.card).padding(.bottom, 3)
+        }
+        .frame(maxWidth: 660)
+        .padding(.horizontal, 14).padding(.top, 6).padding(.bottom, 4)
     }
 
     private var settingsMenu: some View {
@@ -306,7 +418,7 @@ struct VoiceModeView: View {
             Button("Clear Chat", systemImage: "trash", role: .destructive) { clearChat() }
                 .disabled(conversation.isEmpty && aliases.isEmpty && transcript.isEmpty && !audio.isCapturing)
         } label: {
-            Image(systemName: "ellipsis.circle")
+            Image(systemName: "ellipsis")
                 .frame(minWidth: 44, minHeight: 44)
                 .accessibilityLabel("Nova settings")
         }
@@ -324,7 +436,7 @@ struct VoiceModeView: View {
                         Button(suggestedRoute.title, systemImage: "arrow.up.right") {
                             apply(suggestedRoute.command)
                         }
-                        .buttonStyle(.bordered)
+                        .buttonStyle(.borderedProminent).tint(Ink.action).foregroundStyle(Ink.onAction)
                         .controlSize(.large)
                         .accessibilityIdentifier("voice-open-suggestion")
                     }
@@ -363,10 +475,10 @@ struct VoiceModeView: View {
                         Spacer(minLength: 10)
                         Image(systemName: "arrow.up.left").accessibilityHidden(true)
                     }
-                    .foregroundStyle(Ink.green)
-                    .padding(.horizontal, 12)
-                    .frame(minHeight: 44)
-                    .background(Ink.card, in: RoundedRectangle(cornerRadius: 12))
+                    .foregroundStyle(Ink.accent)
+                    .padding(.horizontal, 14)
+                    .frame(minHeight: 46)
+                    .background(Ink.card, in: RoundedRectangle(cornerRadius: 16))
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -406,12 +518,7 @@ struct VoiceModeView: View {
             }
         }
         .padding(14)
-        .background(item.user ? Ink.periodControl : Ink.card, in: RoundedRectangle(cornerRadius: 16))
-        .overlay {
-            RoundedRectangle(cornerRadius: 16)
-                .strokeBorder(Ink.rule, lineWidth: 1)
-                .allowsHitTesting(false)
-        }
+        .background(item.user ? Ink.periodControl : Ink.card, in: RoundedRectangle(cornerRadius: 20))
         .padding(item.user ? .leading : .trailing, 32)
         .frame(maxWidth: .infinity, alignment: item.user ? .trailing : .leading)
     }
@@ -435,7 +542,7 @@ struct VoiceModeView: View {
         .background(Ink.card, in: RoundedRectangle(cornerRadius: 16))
         .overlay {
             RoundedRectangle(cornerRadius: 16)
-                .strokeBorder(Ink.accent, lineWidth: 1)
+                .strokeBorder(Ink.accent, lineWidth: 1.5)
                 .allowsHitTesting(false)
         }
     }
@@ -446,15 +553,12 @@ struct VoiceModeView: View {
                 Task { await save() }
             } label: {
                 Label("Save Change", systemImage: "checkmark")
-                    .foregroundStyle(Ink.card)
+                    .foregroundStyle(Ink.onAction)
             }
-            .buttonStyle(.borderedProminent)
+            .buttonStyle(.borderedProminent).tint(Ink.action)
             .controlSize(.large)
             .accessibilityIdentifier("voice-save")
-            Button("Cancel Change", role: .cancel) {
-                proposal = nil
-                reply("Cancelled. No change was saved.")
-            }
+            Button("Cancel Change", role: .cancel, action: cancelProposal)
             .buttonStyle(.bordered)
             .controlSize(.large)
         }
@@ -462,13 +566,14 @@ struct VoiceModeView: View {
 
     private var composer: some View {
         VStack(spacing: 0) {
-            PaperDivider()
             if let message = audio.message {
                 Text(message)
                     .font(.footnote)
-                    .foregroundStyle(Ink.muted)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .foregroundStyle(Ink.heading)
                     .accessibilityIdentifier("nova-audio-feedback")
+                    .padding(.horizontal, 14).padding(.vertical, 9)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Ink.card, in: RoundedRectangle(cornerRadius: 16))
                     .padding([.horizontal, .top], 12)
             }
             HStack(alignment: .bottom, spacing: 8) {
@@ -480,23 +585,27 @@ struct VoiceModeView: View {
                     .lineLimit(1...5)
                     .focused($editing)
                     .disabled(audio.isCapturing || saving)
+                    .id(opening) // A new field per visit. iOS would otherwise bring the keyboard back over it on return.
                     .accessibilityIdentifier("voice-transcript")
-                    .padding(.horizontal, 12)
-                    .frame(minHeight: 44)
-                    .background(Ink.paper, in: RoundedRectangle(cornerRadius: 14))
+                    .foregroundStyle(Ink.heading)
+                    .padding(.horizontal, 16).padding(.vertical, 6)
+                    .frame(minHeight: 48)
+                    .background(Ink.card, in: RoundedRectangle(cornerRadius: 24))
+                    .overlay { RoundedRectangle(cornerRadius: 24).strokeBorder(Ink.line).allowsHitTesting(false) }
                 iconButton(audio.isListening ? "Stop Listening" : "Speak",
                            icon: audio.isListening ? "stop.circle.fill" : "mic") {
                     toggleListening()
                 }
+                .frame(width: 48, height: 48).background(Ink.card, in: Circle())
                 .disabled(!voiceEnabled || (audio.isCapturing && !audio.isListening))
                 Button {
                     submit()
                 } label: {
                     Image(systemName: "arrow.up")
                         .font(.body.weight(.semibold))
-                        .frame(width: 44, height: 44)
-                        .foregroundStyle(readyToSend ? Ink.card : Ink.muted)
-                        .background(readyToSend ? Ink.green : Ink.periodControl, in: Circle())
+                        .frame(width: 48, height: 48)
+                        .foregroundStyle(readyToSend ? Ink.onAction : Ink.muted)
+                        .background(readyToSend ? Ink.action : Ink.periodControl, in: Circle())
                 }
                 .buttonStyle(.plain)
                 .disabled(!readyToSend)
@@ -507,7 +616,6 @@ struct VoiceModeView: View {
             .frame(maxWidth: 660)
             .frame(maxWidth: .infinity)
         }
-        .background(Ink.card)
     }
 
     private func iconButton(_ title: String, icon: String, action: @escaping () -> Void) -> some View {
@@ -826,7 +934,7 @@ private struct NovaShortcutsSheet: View {
 
     var body: some View {
         NavigationStack {
-            Form {
+            PaperForm {
                 Section {
                     ForEach(aliases.keys.sorted(), id: \.self) { key in
                         Button {
@@ -847,8 +955,8 @@ private struct NovaShortcutsSheet: View {
                 }
                 .paperListRows()
                 Section(editingKey == nil ? "New shortcut" : "Edit shortcut") {
-                    TextField("Shortcut phrase", text: $name)
-                    TextField("Request", text: $request)
+                    TextField("Shortcut phrase", text: $name, prompt: .hint("Shortcut phrase"))
+                    TextField("Request", text: $request, prompt: .hint("Request"))
                     Button("Save Shortcut", action: save)
                         .frame(minHeight: 44)
                         .disabled(!canSave)
@@ -899,7 +1007,7 @@ private struct NovaSpeechSettings: View {
 
     var body: some View {
         NavigationStack {
-            Form {
+            PaperForm {
                 Section {
                     Toggle("Speak replies", isOn: $spokenReplies)
                     Picker("Speaking rate", selection: $rate) {

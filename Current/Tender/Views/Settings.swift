@@ -9,38 +9,38 @@ struct SettingsView: View {
     @State private var previewingLoadingScreen = false
     @Environment(LedgerStore.self) private var store
     var body: some View {
-        Form {
+        PaperForm {
             Section {
                 NavigationLink { ProfileSettingsView() } label: { ProfileIdentityHeader() }
                     .accessibilityIdentifier("profile-settings-header")
-                    .listRowInsets(EdgeInsets())
+                    .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 16))
             }.paperListRows()
-            Section("Signed in") {
+            Section(caps: "Signed in") {
                 Text(auth.email)
-                Button("Sign Out", role: .destructive) { auth.signOut() }
+                Button("Sign Out", role: .destructive) { auth.signOut() }.foregroundStyle(Ink.danger)
                     .disabled(auth.busy || store.gmail.busy || store.bankUpdating || store.bankMaintenance)
                 if let message = auth.message { Text(message).font(.caption) }
             }.paperListRows()
-            Section("Your money") {
-                NavigationLink { AccountForm() } label: { Label("Accounts & Cash Wallet", systemImage: "wallet.bifold") }
-                NavigationLink { EmailSubscriptionsView() } label: { Label("Subscription Emails", systemImage: "envelope") }
-                NavigationLink { AIConnectionsView() } label: { Label("AI Connections", systemImage: "sparkles") }.accessibilityIdentifier("ai-connections-settings")
+            Section(caps: "Your money") {
+                NavigationLink { AccountForm() } label: { Label("Accounts & Cash Wallet", systemImage: "wallet.bifold").labelStyle(SettingsIconStyle(tile: 0x3F7A4E)) }
+                NavigationLink { EmailSubscriptionsView() } label: { Label("Subscription Emails", systemImage: "envelope").labelStyle(SettingsIconStyle(tile: 0x35705F)) }
+                NavigationLink { AIConnectionsView() } label: { Label("AI Connections", systemImage: "sparkles").labelStyle(SettingsIconStyle(tile: 0x4E7566)) }.accessibilityIdentifier("ai-connections-settings")
             }.paperListRows()
-            Section("Preferences") {
-                NavigationLink { ProfileSettingsView() } label: { Label("Profile", systemImage: "person.crop.square") }
+            Section(caps: "Preferences") {
+                NavigationLink { ProfileSettingsView() } label: { Label("Profile", systemImage: "person.crop.square").labelStyle(SettingsIconStyle(tile: 0x5A6E62)) }
                     .accessibilityIdentifier("profile-settings")
-                NavigationLink { UpdateSettingsView() } label: { Label("Bank Updates & Reminders", systemImage: "arrow.triangle.2.circlepath") }
-                NavigationLink { ShortcutSettingsView() } label: { Label("Quick Actions Shortcut", systemImage: "hand.tap") }
-                NavigationLink { NovaSettingsView() } label: { Label("Hey Nova", systemImage: "waveform.circle") }
+                NavigationLink { UpdateSettingsView() } label: { Label("Bank Updates & Reminders", systemImage: "arrow.triangle.2.circlepath").labelStyle(SettingsIconStyle(tile: 0x6B7336)) }
+                NavigationLink { ShortcutSettingsView() } label: { Label("Quick Actions Shortcut", systemImage: "hand.tap").labelStyle(SettingsIconStyle(tile: 0x2C6A64)) }
+                NavigationLink { NovaSettingsView() } label: { Label("Hey Nova", systemImage: "waveform.circle").labelStyle(SettingsIconStyle(tile: 0x44695A)) }
                     .accessibilityIdentifier("nova-settings")
-                Button("Preview Loading Screen", systemImage: "eye") { previewingLoadingScreen = true }
+                Button { previewingLoadingScreen = true } label: { Label("Preview Loading Screen", systemImage: "eye").labelStyle(SettingsIconStyle(tile: 0x5C8052)) }
                     .accessibilityIdentifier("preview-loading-screen")
             }.paperListRows()
-            Section("Your data") {
-                NavigationLink { ArchiveSettingsView() } label: { Label("Archive", systemImage: "archivebox") }
-                NavigationLink { BackupSettingsView() } label: { Label("Backup & Restore", systemImage: "icloud") }
-                NavigationLink { PrivacySettingsView() } label: { Label("Privacy & Delete Data", systemImage: "lock.shield") }
-                Button(role: .destructive) { resetting = true } label: { Label("Reset App", systemImage: "arrow.counterclockwise") }
+            Section(caps: "Your data") {
+                NavigationLink { ArchiveSettingsView() } label: { Label("Archive", systemImage: "archivebox").labelStyle(SettingsIconStyle(tile: 0x5A6E62)) }
+                NavigationLink { BackupSettingsView() } label: { Label("Backup & Restore", systemImage: "icloud").labelStyle(SettingsIconStyle(tile: 0x35705F)) }
+                NavigationLink { PrivacySettingsView() } label: { Label("Privacy & Delete Data", systemImage: "lock.shield").labelStyle(SettingsIconStyle(tile: 0x3A5145)) }
+                Button(role: .destructive) { resetting = true } label: { Label("Reset App", systemImage: "arrow.counterclockwise").labelStyle(SettingsIconStyle(tile: 0xA0524A)) }
                 if store.ledger.isDemo { NavigationLink("Review Old Sample Data") { SampleCleanupView() } }
             }.paperListRows()
             Section {
@@ -67,13 +67,13 @@ struct SettingsView: View {
 
 private struct NovaSettingsView: View {
     var body: some View {
-        Form {
+        PaperForm {
             Section {
                 Text("1. In Shortcuts, create a shortcut with Money App’s Wake Nova action.")
                 Text("2. In iPhone Settings, go to Accessibility → Vocal Shortcuts and add your Wake Nova shortcut.")
                 Text("3. Enter ‘Hey Nova’ and repeat it when your iPhone asks.")
                 Link("Open Shortcuts", destination: URL(string: "shortcuts://")!)
-            } header: { Text("Wake Nova with your voice") }
+            } header: { SectionTitle("Wake Nova with your voice") }
               footer: { Text("Your iPhone recognizes the phrase. Money App then listens on-device for one request and shows a blue border while the mic is active.") }
             .paperListRows()
             Section {
@@ -88,12 +88,12 @@ private struct NovaSettingsView: View {
 struct UpdateSettingsView: View {
     @Environment(LedgerStore.self) private var store
     var body: some View {
-        Form {
+        PaperForm {
             Section {
                 Text("Bank balances and activity update automatically when you open Money App, every five minutes while it is active, and after the internet reconnects. Banks can take time to post changes.")
                 BankSyncStatusView()
                 Text("Without internet, Money App keeps your last saved information and shows when it was updated.").font(.footnote)
-            } header: { Text("Bank freshness") }
+            } header: { SectionTitle("Bank freshness") }
             Section {
                 Toggle("Shopping & recurring reminders", isOn: Binding(get: { store.ledger.appPreferences?.remindersEnabled ?? true }, set: { value in
                     let saved = store.update { ledger in
@@ -104,7 +104,7 @@ struct UpdateSettingsView: View {
                 })).accessibilityIdentifier("app-reminders-enabled")
                 Text("Shopping reminders arrive one hour before the time you confirm. Subscription and trial reminders arrive at 9 AM on the day you choose. Money App schedules the nearest 60 future reminders.")
                 Button("Enable Notifications") { Task { _ = await store.enableReminders(); await store.refreshReminders() } }
-            } header: { Text("Reminders") }
+            } header: { SectionTitle("Reminders") }
         }.paperForm().navigationTitle("Updates & Reminders")
             .pullToRefresh(.accounts)
     }
@@ -115,8 +115,8 @@ struct ShortcutSettingsView: View {
     var onTryShopping: (() -> Void)? = nil
 
     var body: some View {
-        Form {
-            Section("Back Tap") {
+        PaperForm {
+            Section(caps: "Back Tap") {
                 Text("1. In Shortcuts, create a shortcut and add the Open Money App Quick Actions action.")
                 Text("2. In iPhone Settings, open Accessibility → Touch → Back Tap and choose Double Tap or Triple Tap.")
                 Text("3. Select the shortcut you created, then tap the back of your iPhone to try it.")
@@ -150,7 +150,7 @@ struct BackupSettingsView: View {
     @State private var filename = "Money App-Backup.json"
     @State private var saved: String?
     var body: some View {
-        Form {
+        PaperForm {
             Section {
                 Button("Save Complete Backup", systemImage: "icloud.and.arrow.up") {
                     do { prepare(try store.completeBackup(), name: "Money App-Backup.json", type: .json) }
@@ -197,8 +197,8 @@ struct PrivacySettingsView: View {
     @State private var message: String?
     private var remoteAccessUnknown: Bool { !store.isAccountLedger && BankConfiguration.load() == nil && (resetApp || store.ledger.accounts.contains { $0.bankAccountKey != nil }) }
     var body: some View {
-        Form {
-            Section("Protection") {
+        PaperForm {
+            Section(caps: "Protection") {
                 Text("Bank credentials stay in the encrypted backend vault. Device access uses Keychain, and ledger and receipt files use iOS file protection. Photo recognition and Money App’s dictation run on device.")
                 Text("AI Connections is optional. Approved assistants can use your shared app information, including bank names and balances. Bank account/card numbers and connection credentials are excluded from AI tools. Receipt and profile-photo files stay on this device. Your exported backups follow your own storage settings.").font(.footnote)
             }
@@ -254,19 +254,19 @@ struct ArchiveSettingsView: View {
         let fixedMonths = (store.ledger.monthlyFixedExpenses ?? [:]).filter { $0.value.contains { $0.archivedAt != nil } }
         List {
             Section { Text("Restore items you removed from Money App. Restoring a manual expense reapplies its balance deduction only while its original balance snapshot is still current.").font(.footnote) }
-            Section("Envelopes") {
+            Section(caps: "Envelopes") {
                 ForEach(store.ledger.archivedItems?.envelopes ?? []) { item in
                     restoreRow(item.category.name) { _ = store.update { $0.restoreCategory(item.id) } }
                 }
-                if (store.ledger.archivedItems?.envelopes ?? []).isEmpty { Text("No archived envelopes").foregroundStyle(.secondary) }
+                if (store.ledger.archivedItems?.envelopes ?? []).isEmpty { Text("No archived envelopes").foregroundStyle(Ink.muted) }
             }
-            Section("Expenses") {
+            Section(caps: "Expenses") {
                 ForEach(store.ledger.archivedItems?.expenses ?? []) { item in
                     restoreRow(item.expense.merchant + " · " + Money.format(item.expense.amount)) { _ = store.update { try $0.restoreExpense(item.id) } }
                 }
-                if (store.ledger.archivedItems?.expenses ?? []).isEmpty { Text("No archived expenses").foregroundStyle(.secondary) }
+                if (store.ledger.archivedItems?.expenses ?? []).isEmpty { Text("No archived expenses").foregroundStyle(Ink.muted) }
             }
-            Section("Fixed expenses") {
+            Section(caps: "Fixed expenses") {
                 ForEach((store.ledger.fixedExpenses ?? []).filter { $0.archivedAt != nil }) { fixed in
                     restoreRow(fixed.name) { _ = store.update { ledger in if let index = ledger.fixedExpenses?.firstIndex(where: { $0.id == fixed.id }) { ledger.fixedExpenses?[index].archivedAt = nil } } }
                 }
@@ -281,21 +281,21 @@ struct ArchiveSettingsView: View {
                         }
                     }
                 }
-                if fixedMonths.isEmpty && !(store.ledger.fixedExpenses ?? []).contains(where: { $0.archivedAt != nil }) { Text("No archived fixed expenses").foregroundStyle(.secondary) }
+                if fixedMonths.isEmpty && !(store.ledger.fixedExpenses ?? []).contains(where: { $0.archivedAt != nil }) { Text("No archived fixed expenses").foregroundStyle(Ink.muted) }
             }
-            Section("Subscriptions & recurring payments") {
+            Section(caps: "Subscriptions & recurring payments") {
                 ForEach(store.ledger.archivedItems?.recurring ?? []) { item in
                     restoreRow(item.name) { if store.update({ $0.restoreRecurring(item.id) }) { Task { await store.refreshReminders() } } }
                 }
-                if (store.ledger.archivedItems?.recurring ?? []).isEmpty { Text("No archived payments").foregroundStyle(.secondary) }
+                if (store.ledger.archivedItems?.recurring ?? []).isEmpty { Text("No archived payments").foregroundStyle(Ink.muted) }
             }
-            Section("Groceries") {
+            Section(caps: "Groceries") {
                 ForEach(store.ledger.archivedItems?.groceries ?? []) { item in
                     restoreRow(item.name) { if store.update({ $0.restoreGrocery(item.id) }) { Task { await store.refreshReminders() } } }
                 }
-                if (store.ledger.archivedItems?.groceries ?? []).isEmpty { Text("No archived groceries").foregroundStyle(.secondary) }
+                if (store.ledger.archivedItems?.groceries ?? []).isEmpty { Text("No archived groceries").foregroundStyle(Ink.muted) }
             }
-            Section("Accounts & cards") {
+            Section(caps: "Accounts & cards") {
                 ForEach(store.ledger.accounts.filter { $0.isArchived == true }) { item in
                     HStack {
                         NavigationLink { ArchivedCardDetailView(accountID: item.id) } label: { Text(item.name) }
@@ -303,7 +303,7 @@ struct ArchiveSettingsView: View {
                             .buttonStyle(.bordered).frame(minHeight: 44).accessibilityIdentifier("restore-card-" + item.id.uuidString)
                     }
                 }
-                if !store.ledger.accounts.contains(where: { $0.isArchived == true }) { Text("No archived accounts").foregroundStyle(.secondary) }
+                if !store.ledger.accounts.contains(where: { $0.isArchived == true }) { Text("No archived accounts").foregroundStyle(Ink.muted) }
             }
         }.paperForm().navigationTitle("Archive")
             .pullToRefresh(.ledger)
@@ -328,7 +328,7 @@ struct ArchivedCardDetailView: View {
                 Text("This card’s saved information is kept here until you restore it.").font(.footnote)
                 Text("Saved balance: " + Money.format(account?.available ?? 0))
             }
-            Section("Bank transactions") {
+            Section(caps: "Bank transactions") {
                 ForEach((history?.bankItems ?? []).flatMap(\.transactions).sorted { $0.date > $1.date }) { transaction in
                     VStack(alignment: .leading, spacing: 8) {
                         BankActivityRow(transaction: transaction)
@@ -341,7 +341,7 @@ struct ArchivedCardDetailView: View {
                     }
                 }
             }
-            Section("Manual & categorized expenses") {
+            Section(caps: "Manual & categorized expenses") {
                 ForEach(history?.expenses ?? []) { expense in
                     VStack(alignment: .leading, spacing: 8) {
                         ExpenseListRow(expense: expense)
@@ -350,8 +350,8 @@ struct ArchivedCardDetailView: View {
                     }
                 }
             }
-            Section("Related groceries") { ForEach(history?.groceries ?? []) { Text($0.name) } }
-            Section("Related recurring payments") { ForEach(history?.recurring ?? []) { Text($0.name) } }
+            Section(caps: "Related groceries") { ForEach(history?.groceries ?? []) { Text($0.name) } }
+            Section(caps: "Related recurring payments") { ForEach(history?.recurring ?? []) { Text($0.name) } }
         }.paperForm().navigationTitle(account?.name ?? "Archived card")
             .pullToRefresh(.ledger)
             .quickLookPreview($preview)

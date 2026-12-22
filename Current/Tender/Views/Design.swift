@@ -2,25 +2,25 @@ import SwiftUI
 import UIKit
 
 enum Ink {
-    static let green = Color(light: 0x173F35, dark: 0xDCE9D9)
-    static let paper = Color(light: 0xF5F3E9, dark: 0x11251E)
-    static let card = Color(light: 0xFFFDF5, dark: 0x21392F)
-    static let muted = Color(light: 0x48594C, dark: 0xC2D2C5)
-    static let line = Color(light: 0xC9CDBC, dark: 0x40584C)
-    static let heading = Color(light: 0x132B18, dark: 0xDCE9D9)
-    static let rule = Color(light: 0xE2DED4, dark: 0x40584C)
-    static let periodControl = Color(light: 0xE0E0D2, dark: 0x263A32)
-    static let accent = Color(light: 0x38634A, dark: 0xA5C9A3)
-    static let destructive = Color(light: 0xC62828, dark: 0xC62828)
-    static let warning = Color(light: 0x8E421F, dark: 0xF2BC91)
-}
-extension Color {
-    init(light: UInt32, dark: UInt32) {
-        self.init(uiColor: UIColor { traits in
-            let value = traits.userInterfaceStyle == .dark ? dark : light
-            return UIColor(red: CGFloat((value >> 16) & 255) / 255, green: CGFloat((value >> 8) & 255) / 255, blue: CGFloat(value & 255) / 255, alpha: 1)
-        })
-    }
+    static let green = Color(light: 0x1F3329, dark: 0xDDE8DC, duskLight: 0x1A2447, duskDark: 0xE8EDFF)
+    static let paper = Color(light: 0xE9EEE5, dark: 0x0B120F, duskLight: 0xEDF0FB, duskDark: 0x0D1531)
+    static let card = Color(light: 0xF8FAF5, dark: 0x142019, duskLight: 0xFFFFFF, duskDark: 0x18234A)
+    static let muted = Color(light: 0x4F6156, dark: 0xA3B5A5, duskLight: 0x525C80, duskDark: 0xAEB9DE)
+    static let line = Color(light: 0xB4C3B2, dark: 0x425A4B, duskLight: 0xBCC5E2, duskDark: 0x4A5A92)
+    static let heading = Color(light: 0x12241B, dark: 0xEEF4EA, duskLight: 0x0B1638, duskDark: 0xFFFFFF)
+    static let rule = Color(light: 0xDBE3D7, dark: 0x26382E, duskLight: 0xDFE4F4, duskDark: 0x2C3A6C)
+    static let periodControl = Color(light: 0xDFE7DB, dark: 0x1F2F26, duskLight: 0xE7EBF9, duskDark: 0x25325F)
+    static let accent = Color(light: 0x2F6448, dark: 0xA3C7A2, duskLight: 0x2F49C9, duskDark: 0x9DB8FF)
+    /// Filled buttons and what sits on them.
+    static let action = Color(light: 0x24523C, dark: 0xA9C9A4, duskLight: 0x22328F, duskDark: 0x8CEAF3)
+    static let onAction = Color(light: 0xF4F8F1, dark: 0x0F1D16, duskLight: 0xFFFFFF, duskDark: 0x0B1638)
+    /// The selected tab and other small raised controls.
+    static let raised = Color(light: 0xDBE3D7, dark: 0x2A4034, duskLight: 0xDFE4F4, duskDark: 0x2C3A6C)
+    static let bar = Color(InkValue(0xF8FAF5, 0.95), InkValue(0x16231C, 0.95))
+    /// A fill under white text in both appearances. Use `danger` for red text.
+    static let destructive = Color(light: 0xA63D38, dark: 0xA63D38)
+    static let danger = Color(light: 0xA63D38, dark: 0xE8A097, duskLight: 0xBF2440, duskDark: 0xFF9DA5)
+    static let warning = Color(light: 0x865021, dark: 0xDDB78C, duskLight: 0xAE3A1C, duskDark: 0xFFB08F)
 }
 struct Engraving: View {
     var light = false
@@ -65,40 +65,25 @@ struct Engraving: View {
 }
 
 struct PaperBackground: View {
-    @Environment(\.accessibilityReduceTransparency) private var solid
-    @Environment(\.colorSchemeContrast) private var contrast
-
+    @Environment(\.paletteMood) private var mood
     var body: some View {
-        Ink.paper.overlay {
-            if !solid && contrast == .standard { WovenThreads() }
-        }.ignoresSafeArea().allowsHitTesting(false).accessibilityHidden(true)
+        Group { if mood == .dusk { DuskSky() } else { Ink.paper } }
+            .ignoresSafeArea().allowsHitTesting(false).accessibilityHidden(true)
     }
 }
 
 extension View {
-    @ViewBuilder func dockGlass<S: Shape>(_ shape: S, solid: Bool) -> some View {
-        if #available(iOS 26.0, *), !solid {
-            glassEffect(.regular.interactive(), in: shape)
-        } else if solid {
-            background(Ink.card, in: shape)
-                .overlay { shape.stroke(Ink.line).allowsHitTesting(false) }
-        } else {
-            background(.ultraThinMaterial, in: shape)
-        }
+    /// The floating bar at the bottom. Nearly solid, so nothing behind it has to be blurred while scrolling.
+    func dockSurface<S: InsettableShape>(_ shape: S, solid: Bool) -> some View {
+        background(solid ? Ink.card : Ink.bar, in: shape)
+            .overlay { shape.strokeBorder(solid ? Ink.line : Ink.rule).allowsHitTesting(false) }
     }
+}
 
-    @ViewBuilder func moneyGlass<S: Shape>(_ shape: S, interactive: Bool, solid: Bool) -> some View {
-        if #available(iOS 26.0, *), !solid {
-            if interactive {
-                glassEffect(.regular.interactive(), in: shape)
-            } else {
-                glassEffect(.regular, in: shape)
-            }
-        } else {
-            background(Ink.card, in: shape)
-                .overlay { shape.stroke(Ink.line).allowsHitTesting(false) }
-        }
-    }
+/// A form whose rows all sit on the card color, in light and dark.
+struct PaperForm<Content: View>: View {
+    @ViewBuilder var content: Content
+    var body: some View { Form { content.listRowBackground(Ink.card).listRowSeparatorTint(Ink.rule) } }
 }
 
 struct PaperDivider: View {
@@ -136,7 +121,7 @@ struct PaperScreen<Content: View>: View {
             .background { if usesStandardHeader { PaperBackground() } }
             .navigationBarTitleDisplayMode(.inline)
             .toolbarBackground(.hidden, for: .navigationBar)
-            .foregroundStyle(Ink.green)
+            .foregroundStyle(Ink.green, Ink.muted)
             .onAppear { TenderTrace.point(.screen, source: source, line: line) }
     }
 }
@@ -156,8 +141,8 @@ struct PaperCard<Content: View>: View {
     var body: some View {
         VStack(alignment: .leading, spacing: spacing) { content }.padding(16)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Ink.card, in: RoundedRectangle(cornerRadius: 13))
-            .overlay { RoundedRectangle(cornerRadius: 13).strokeBorder(Ink.rule, lineWidth: 1).allowsHitTesting(false) }
+            .background(Ink.card, in: RoundedRectangle(cornerRadius: 20))
+            .overlay { RoundedRectangle(cornerRadius: 20).strokeBorder(Ink.rule, lineWidth: 1).allowsHitTesting(false) }
     }
 }
 
@@ -200,8 +185,8 @@ struct PaperMonthTitle: View {
 
     var body: some View {
         let format = Date.FormatStyle(calendar: calendar)
-        Text("\(Text(month, format: format.month(.wide)).bold()) \(Text(month, format: format.year()))")
-            .font(.system(size: size)).foregroundStyle(Ink.heading).accessibilityAddTraits(.isHeader)
+        Text(month, format: format.month(.wide).year())
+            .font(.system(size: size, weight: .semibold)).foregroundStyle(Ink.heading).accessibilityAddTraits(.isHeader)
     }
 }
 
@@ -213,8 +198,7 @@ struct PaperPeriodArrow: View {
 
     var body: some View {
         Button(action: action) {
-            Image(systemName: symbol).font(.system(size: 13)).frame(width: 25, height: 25)
-                .background(Ink.periodControl, in: Circle())
+            Image(systemName: symbol).font(.system(size: 14, weight: .semibold))
                 .frame(width: 44, height: 44).contentShape(Rectangle())
         }.buttonStyle(.plain).foregroundStyle(Ink.heading)
             .opacity(isEnabled ? 1 : 0.45).accessibilityLabel(label)
@@ -222,13 +206,13 @@ struct PaperPeriodArrow: View {
 }
 
 struct PaperPeriodPill: View {
-    @ScaledMetric(relativeTo: .subheadline) private var size = 13.0
+    @ScaledMetric(relativeTo: .subheadline) private var size = 14.0
     let title: String
     var minWidth: CGFloat = 86
 
     var body: some View {
-        Text(title).font(.system(size: size)).lineLimit(1).padding(.horizontal, 12)
-            .frame(minWidth: minWidth, minHeight: 26).background(Ink.periodControl, in: Capsule())
+        Text(title).font(.system(size: size, weight: .medium)).lineLimit(1).padding(.horizontal, 12)
+            .frame(minWidth: minWidth, minHeight: 34).raisedPill(Capsule())
             .frame(minHeight: 44).contentShape(Rectangle()).foregroundStyle(Ink.heading)
     }
 }
@@ -236,16 +220,26 @@ struct PrimaryButton: ButtonStyle {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.isEnabled) private var enabled
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label.font(.headline).frame(maxWidth: .infinity).padding(.vertical, 16).background(Ink.green.opacity(configuration.isPressed ? 0.8 : 1), in: RoundedRectangle(cornerRadius: 14)).foregroundStyle(Ink.paper)
+        configuration.label.font(.headline).frame(maxWidth: .infinity).padding(.vertical, 16).background(Ink.action.opacity(configuration.isPressed ? 0.8 : 1), in: RoundedRectangle(cornerRadius: 18)).foregroundStyle(Ink.onAction)
             .opacity(enabled ? 1 : 0.45)
             .scaleEffect(configuration.isPressed && !reduceMotion ? 0.975 : 1)
             .animation(reduceMotion ? nil : .spring(response: 0.25, dampingFraction: 0.8), value: configuration.isPressed)
     }
 }
+struct SecondaryButton: ButtonStyle {
+    @Environment(\.isEnabled) private var enabled
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label.font(.headline).frame(maxWidth: .infinity).padding(.vertical, 16)
+            .background(Ink.periodControl.opacity(configuration.isPressed ? 0.7 : 1), in: RoundedRectangle(cornerRadius: 18))
+            .foregroundStyle(Ink.heading).opacity(enabled ? 1 : 0.45)
+    }
+}
 struct CategoryIcon: View {
     var symbol: String
     var isDecorative = true
-    var body: some View { Image(systemName: symbol).font(.system(size: 20, weight: .medium)).frame(width: 44, height: 44).background(Ink.paper, in: RoundedRectangle(cornerRadius: 13)).accessibilityHidden(isDecorative) }
+    /// Envelopes get their own green. Other icons use a quiet tile.
+    var tinted = false
+    var body: some View { Image(systemName: symbol).font(.system(size: 20, weight: .medium)).foregroundStyle(tinted ? Color(fixed: 0x0F1D16) : Ink.accent).frame(width: 44, height: 44).background(tinted ? CategoryTile.color(symbol) : Ink.periodControl, in: RoundedRectangle(cornerRadius: 14)).accessibilityHidden(isDecorative) }
 }
 struct AmountRow: View {
     var label: String
@@ -278,11 +272,11 @@ struct BudgetMeter: View {
     var body: some View {
         GeometryReader { proxy in
             ZStack(alignment: .leading) {
-                Capsule().fill(Ink.line.opacity(0.45))
+                Capsule().fill(Ink.periodControl)
                 Capsule().fill(spent > limit ? Ink.warning : Ink.accent).frame(width: proxy.size.width * fraction)
                     .animation(reduceMotion ? nil : .easeInOut(duration: 0.4), value: fraction)
             }
-        }.frame(height: 7).accessibilityLabel("\(Money.format(spent)) spent of \(Money.format(limit)) allocated")
+        }.frame(height: 8).accessibilityLabel("\(Money.format(spent)) spent of \(Money.format(limit)) allocated")
     }
 }
 
@@ -312,7 +306,8 @@ extension View {
     func paperForm(source: StaticString = #fileID, line: UInt = #line) -> some View {
         modifier(FormEndSpacing())
             .scrollIndicators(.hidden).scrollContentBackground(.hidden).background(Ink.paper.ignoresSafeArea())
-            .paperNavigationRule().tint(Ink.green)
+            .foregroundStyle(Ink.green, Ink.muted)
+            .paperNavigationRule(visible: false).tint(Ink.accent)
             .onAppear { TenderTrace.point(.screen, source: source, line: line) }
     }
 
@@ -387,7 +382,7 @@ struct TenderField: View {
         Binding(get: { numeric && !focused && Money.cents(text) == 0 ? "" : text }, set: { text = $0 })
     }
     var body: some View {
-        TextField(title, text: input, selection: $selection, axis: axis).focused($focused)
+        TextField(title, text: input, selection: $selection, prompt: .hint(title), axis: axis).focused($focused)
             .keyboardType(numeric ? .decimalPad : .default)
             .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
             .contentShape(Rectangle())
@@ -413,10 +408,9 @@ struct TenderField: View {
 struct FloatingActionButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .foregroundStyle(Ink.paper)
-            .background(Ink.green, in: RoundedRectangle(cornerRadius: 14))
+            .foregroundStyle(Ink.onAction)
+            .background { Capsule().fill(Ink.action).shadow(color: Tone.shade, radius: 6, y: 3) }
             .opacity(configuration.isPressed ? 0.8 : 1)
-            .shadow(color: Ink.green.opacity(0.12), radius: 6, y: 3)
     }
 }
 private struct FormEndSpacing: ViewModifier {

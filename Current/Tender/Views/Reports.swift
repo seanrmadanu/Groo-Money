@@ -6,6 +6,7 @@ struct ReportView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(LedgerStore.self) private var store
     @State private var weekly = false
+    @Environment(\.settingsShortcut) private var settingsShortcut
     @State private var monthOffset = 0
     @State private var weekOffset = 0
     @State private var selectedDay: Date?
@@ -24,7 +25,7 @@ struct ReportView: View {
     var body: some View {
         let summary = TenderTrace.measure(.report) { SpendingSummary(entries: store.ledger.spendingEntries(in: interval)) }
         PaperScreen {
-            Picker("Summary period", selection: $weekly) { Text("Monthly").tag(false); Text("Last 7 days").tag(true) }.pickerStyle(.segmented)
+            PaperSegments(title: "Summary period", selection: $weekly, options: [(false, "Monthly"), (true, "Last 7 days")])
             PaperPeriodHeader {
                 if weekly {
                     let start = interval.start.formatted(.dateTime.month(.abbreviated).day())
@@ -45,8 +46,8 @@ struct ReportView: View {
                 }
             }
             PaperCard {
-                Text("TOTAL SPENT").font(.caption.weight(.semibold)).foregroundStyle(Ink.muted)
-                MoneyText(amount: summary.total).font(.largeTitle.bold()).foregroundStyle(Ink.heading)
+                Text("TOTAL SPENT").font(.footnote.weight(.semibold)).tracking(1).foregroundStyle(Ink.muted).padding(.bottom, -8)
+                MoneyText(amount: summary.total).font(.largeTitle.bold()).tracking(-0.8).foregroundStyle(Ink.heading)
                     .accessibilityIdentifier("activity-total-spent")
                 PaperDivider()
                 spendingChart(summary)
@@ -60,10 +61,10 @@ struct ReportView: View {
                     let value = summary.categories[category.id] ?? 0
                     NavigationLink { CategoryReviewView(scope: .envelope(category.id), interval: interval) } label: {
                         HStack(spacing: 12) {
-                            CategoryIcon(symbol: category.symbol)
+                            CategoryIcon(symbol: category.symbol, tinted: true)
                             VStack(alignment: .leading, spacing: 6) {
                                 Text(category.name).font(.subheadline)
-                                ProgressView(value: Double(value), total: Double(max(1, summary.envelopeTotal - summary.unassigned))).tint(Ink.green)
+                                ProgressView(value: Double(value), total: Double(max(1, summary.envelopeTotal - summary.unassigned))).tint(CategoryTile.color(category.symbol))
                             }
                             Spacer()
                             Text(Money.format(value)).font(.subheadline.weight(.semibold)).monospacedDigit()
@@ -84,6 +85,7 @@ struct ReportView: View {
             Button { document = ExportDocument(data: Data(reportText(summary).utf8)); export = true } label: { Label("Export This Summary", systemImage: "square.and.arrow.up") }.buttonStyle(PrimaryButton())
             Text("Save to iCloud Drive in Files, or share the exported text with Claude or ChatGPT for analysis.").font(.footnote).foregroundStyle(Ink.muted)
         }.paperTitle("Activity")
+            .toolbar { SettingsToolbarButton(shortcut: settingsShortcut) }
             .pullToRefresh(.accounts)
             .paperPeriodSwipe(changePeriod)
             .onChange(of: weekly) { _, _ in selectedDay = nil }
@@ -116,7 +118,8 @@ struct ReportView: View {
                     .foregroundStyle(by: .value("Spending", "Needs review"))
             }
             .chartXSelection(value: $selectedDay)
-            .chartForegroundStyleScale(["Envelopes": Ink.green, "Fixed expenses": Ink.accent, "Needs review": Ink.warning])
+            .chartForegroundStyleScale(["Envelopes": Ink.accent, "Fixed expenses": Ink.heading, "Needs review": Ink.warning])
+            .chartXScale(range: .plotDimension(endPadding: 12))
             .chartXAxis { AxisMarks(values: .stride(by: .day, count: weekly ? 1 : 7)) { _ in AxisValueLabel(format: .dateTime.day()) } }
             .chartYAxis { AxisMarks(position: .leading) { _ in AxisGridLine(); AxisValueLabel(format: .currency(code: "USD").precision(.fractionLength(0))) } }
             .frame(height: 180).accessibilityLabel("Daily spending in US dollars")

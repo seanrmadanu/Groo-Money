@@ -25,12 +25,12 @@ struct BankConnectionView: View {
                 if working || checking { ProgressView(connected ? "Importing bank information…" : "Connecting securely…") }
                 if store.bankIsOffline {
                     Label("You’re offline. Connect to the internet to import your bank account.", systemImage: "wifi.slash")
-                } else if let message { Text(message).foregroundStyle(.secondary).accessibilityIdentifier("bank-import-message") }
+                } else if let message { Text(message).foregroundStyle(Ink.muted).accessibilityIdentifier("bank-import-message") }
                 if !working && !checking {
                     Button(connected ? "Try Again" : hosted == nil ? "Try Again" : "Continue Bank Login") { begin() }
                         .buttonStyle(PrimaryButton()).disabled(store.bankIsOffline)
                 }
-                Text("Your bank login is handled securely by Plaid.").font(.footnote).foregroundStyle(.secondary)
+                Text("Your bank login is handled securely by Plaid.").font(.footnote).foregroundStyle(Ink.muted)
             }.padding(24).frame(maxWidth: 560, alignment: .leading).frame(maxWidth: .infinity)
         }.paperForm().navigationTitle("Import Bank Account").navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } } }
@@ -125,23 +125,27 @@ struct BankConnectionView: View {
 /// Shared freshness information, including across app relaunches.
 struct BankSyncStatusView: View {
     @Environment(LedgerStore.self) private var store
+    /// On Home this sits on deep green in both appearances.
+    var onSea = false
     @State private var reconnect: BankReconnectRoute?
+    private var warning: Color { onSea ? OnSea.warning : Ink.warning }
     var body: some View {
         if store.hasBankAccounts || store.hasPendingBankImport || store.bankMessage != nil {
             VStack(alignment: .leading, spacing: 10) {
                 if store.bankIsOffline {
                     Label("You’re offline. Bank information may be outdated.", systemImage: "wifi.slash")
-                        .foregroundStyle(Ink.warning).accessibilityIdentifier("bank-offline-warning")
-                } else if !store.bankUpdating, let message = store.bankMessage { Text(message).foregroundStyle(Ink.warning) }
+                        .foregroundStyle(warning).accessibilityIdentifier("bank-offline-warning")
+                } else if !store.bankUpdating, let message = store.bankMessage { Text(message).foregroundStyle(warning) }
                 else if !store.bankUpdating && store.hasPendingBankImport { Text("Waiting for bank login to finish. Accounts import automatically.") }
                 HStack(spacing: 6) {
+                    Image(systemName: "clock").accessibilityHidden(true)
                     Text("Last updated")
                     if store.bankUpdating {
                         BankDateSkeleton().accessibilityIdentifier("bank-update-progress")
                     } else if let date = store.bankLastUpdated {
                         Text(date.formatted(date: .abbreviated, time: .shortened))
                     } else { Text("Not updated yet") }
-                }.foregroundStyle(.secondary)
+                }.foregroundStyle(onSea ? OnSea.muted : Ink.muted)
                 if !store.bankIsOffline {
                     ForEach(store.bankConnectionIssues.filter(\.requiresReauthentication)) { issue in
                         Button("Reconnect \(issue.name)") { reconnect = BankReconnectRoute(itemID: issue.itemID) }
@@ -152,7 +156,7 @@ struct BankSyncStatusView: View {
                         }
                     }
                 }
-            }.font(.footnote)
+            }.font(.footnote).foregroundStyle(onSea ? OnSea.text : Ink.green).tint(onSea ? OnSea.accent : Ink.accent)
                 .sheet(item: $reconnect) { route in NavigationStack { BankConnectionView(itemID: route.itemID) } }
         }
     }

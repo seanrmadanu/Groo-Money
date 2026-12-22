@@ -120,8 +120,8 @@ struct RecurringForm: View {
         return !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && validPrice && dueDateConfirmed && validReminder && !saving
     }
     var body: some View {
-        Form {
-            Section("Payment") {
+        PaperForm {
+            Section(caps: "Payment") {
                 TenderField("Name", text: $name)
                 if quickDraft != nil {
                     Toggle("Free trial", isOn: $isTrial)
@@ -144,7 +144,7 @@ struct RecurringForm: View {
                     Button("Use \(due.formatted(date: .abbreviated, time: .omitted))") { dueDateConfirmed = true }
                 }
             }
-            Section("Reminder") {
+            Section(caps: "Reminder") {
                 Toggle("Remind me before billing", isOn: $remind).disabled(cancelled)
                 if remind && !cancelled {
                     Picker("Days before", selection: $leadDays) {
@@ -170,7 +170,7 @@ struct RecurringForm: View {
                     Toggle("Cancelled with provider", isOn: $cancelled)
                     Text("This stops Money App reminders and forecasts after saving. It does not cancel the service. Turn off to resume tracking.").font(.caption)
                 }
-                Section("Record payment") {
+                Section(caps: "Record payment") {
                     Picker("Paid from", selection: $account) { Text("Choose").tag(UUID?.none); ForEach(store.ledger.activeAccounts) { Text($0.name).tag(Optional($0.id)) } }
                     Button("Mark Paid & Advance Due Date") { Task { await save(paid: true) } }.disabled(!valid || account == nil || cancelled || (Money.cents(amount) ?? 0) <= 0)
                     Text("If this payment is already in Activity, do not record it again. Move Next due forward and Save instead. Bank-linked payments do not deduct the saved balance again.").font(.caption)
@@ -265,19 +265,17 @@ struct AccountForm: View {
     @State private var pendingPlaid = false
     var body: some View {
         let accounts = store.ledger.activeAccounts
-        Form {
+        PaperForm {
             Section { BankSyncStatusView() }.paperListRows()
             if let notice = store.bankImportNotice { Section { Label(notice, systemImage: "checkmark.circle") }.paperListRows() }
-            Section("Your accounts (\(accounts.count))") {
+            Section(caps: "Your accounts (\(accounts.count))") {
                 if !accounts.isEmpty { LabeledContent("Total available", value: Money.format(store.ledger.available)) }
                 ForEach(accounts) { account in
                     if account.isCash == true && account.bankAccountKey == nil {
                         HStack(spacing: 12) {
                             NavigationLink { AccountDetailView(accountID: account.id) } label: {
-                                VStack(alignment: .leading, spacing: 6) {
-                                    Text(account.name)
-                                    Label("Cash wallet", systemImage: "banknote").font(.caption).foregroundStyle(.secondary)
-                                }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+                                AccountRowLabel(name: account.name, detail: "Cash wallet", symbol: "banknote")
+                                    .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
                             }.buttonStyle(.plain).accessibilityIdentifier("account-\(account.name)")
                             Button { cashEdit = CashEdit(account: account) } label: {
                                 Text(Money.format(account.available)).monospacedDigit().underline()
@@ -289,30 +287,32 @@ struct AccountForm: View {
                         }.padding(.vertical, 4)
                     } else {
                         NavigationLink { AccountDetailView(accountID: account.id) } label: {
-                            VStack(alignment: .leading, spacing: 6) {
-                                HStack { Text(account.name); Spacer(); Text(Money.format(account.available)).monospacedDigit() }
-                                Label(account.bankAccountKey == nil ? "Offline account" : "Connected through Plaid", systemImage: account.bankAccountKey == nil ? "pencil" : "link").font(.caption).foregroundStyle(.secondary)
+                            HStack(spacing: 12) {
+                                AccountRowLabel(name: account.name, detail: account.bankAccountKey == nil ? "Offline account" : "Connected through Plaid",
+                                                symbol: account.bankAccountKey == nil ? "wallet.bifold" : "building.columns")
+                                Spacer(minLength: 0)
+                                Text(Money.format(account.available)).monospacedDigit()
                             }.padding(.vertical, 4)
                         }.accessibilityIdentifier("account-\(account.name)")
                     }
                 }
                 Button { showPlaid = true } label: {
-                    Label("Import Bank Account via Plaid", systemImage: "building.columns")
+                    Label("Import Bank Account via Plaid", systemImage: "building.columns").labelStyle(SettingsIconStyle(tile: 0x2C6A64))
                         .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                 }.accessibilityIdentifier("import-bank-plaid")
                 Button { addFlow = .explanation } label: {
-                    Label("Add Offline Account", systemImage: "square.and.pencil")
+                    Label("Add Offline Account", systemImage: "square.and.pencil").labelStyle(SettingsIconStyle(tile: 0x6B7336))
                         .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                 }.accessibilityIdentifier("add-info-manually")
                 if !accounts.contains(where: { $0.isCash == true }) {
                     Button { cashEdit = CashEdit() } label: {
-                        Label("Add Cash", systemImage: "banknote")
+                        Label("Add Cash", systemImage: "banknote").labelStyle(SettingsIconStyle(tile: 0x3F7A4E))
                             .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                     }.accessibilityIdentifier("add-cash")
                 }
             }.paperListRows()
             if store.ledger.accounts.contains(where: { $0.isArchived == true }) {
-                Section("Removed cards · history retained") {
+                Section(caps: "Removed cards · history retained") {
                     ForEach(store.ledger.accounts.filter { $0.isArchived == true }) { account in
                         HStack {
                             NavigationLink(account.name) { AccountDetailView(accountID: account.id) }
@@ -357,7 +357,7 @@ private struct CashBalanceEditor: View {
     }
 
     var body: some View {
-        Form {
+        PaperForm {
             TenderField("Cash on hand (USD)", text: $amount, numeric: true, autofocus: true)
                 .accessibilityIdentifier("cash-on-hand")
         }.paperForm().navigationTitle(account?.name ?? "Add Cash").navigationBarTitleDisplayMode(.inline)
@@ -423,13 +423,13 @@ struct ManualAccountForm: View {
     @State private var amount = ""
     @State private var cash = false
     var body: some View {
-        Form {
+        PaperForm {
             Section {
                 TenderField("Account name", text: $name)
                 if existing?.bankAccountKey == nil { Toggle("Cash wallet", isOn: $cash) }
                 TenderField("Available balance (USD)", text: $amount, numeric: true)
             } header: { Text(existing == nil ? "Your account" : "Update recorded balance") } footer: { Text("A nickname and balance are enough. No banking details are collected. Enter 0 if you want to start tracking purchases without an opening balance.") }
-            Section { Text("New purchases deduct from this balance. Updating the balance replaces the current amount and keeps your purchase history. For an older purchase already included in the balance, turn off Deduct from current balance.").font(.footnote).foregroundStyle(.secondary) }
+            Section { Text("New purchases deduct from this balance. Updating the balance replaces the current amount and keeps your purchase history. For an older purchase already included in the balance, turn off Deduct from current balance.").font(.footnote).foregroundStyle(Ink.muted) }
         }.paperForm().navigationTitle(existing == nil ? "Offline Account" : "Update Balance").navigationBarTitleDisplayMode(.inline)
             .bottomAdd(existing == nil ? "Add Account" : "Save", identifier: "save-manual-account") { save() }
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
@@ -459,21 +459,20 @@ struct AccountDetailView: View {
     private var account: Account? { store.ledger.accounts.first { $0.id == accountID } }
     private var purchases: [Expense] { store.ledger.expenses.filter { $0.accountID == accountID }.sorted { $0.date > $1.date } }
     var body: some View {
-        Form {
+        PaperForm {
             if let account {
                 Section {
                     LabeledContent("Available balance", value: Money.format(account.available))
-                    Text(account.bankAccountKey == nil ? "Manual account · no bank connection" : "Connected through Plaid · updates automatically").font(.caption).foregroundStyle(.secondary)
-                    Text("Updated \(account.updated.formatted(date: .abbreviated, time: .shortened))").font(.caption).foregroundStyle(.secondary)
+                    Text(account.bankAccountKey == nil ? "Manual account · no bank connection" : "Connected through Plaid · updates automatically").font(.caption).foregroundStyle(Ink.muted)
+                    Text("Updated \(account.updated.formatted(date: .abbreviated, time: .shortened))").font(.caption).foregroundStyle(Ink.muted)
                 }.paperListRows()
                 if account.isArchived != true && account.bankAccountKey == nil { Section {
                     NavigationLink("Update Balance") { ManualAccountForm(existing: account) }
                 } }
-                if account.isArchived != true && account.isCash != true {
+                if account.isArchived != true {
                     Section {
                         NavigationLink { CardArtworkPicker(accountID: account.id) } label: {
-                            LabeledContent("Card design", value: account.usesStandardCardDisplay == true ? "Standard display" :
-                                (CardArtworkLibrary.catalog.artwork(for: account)?.productName ?? "Automatic"))
+                            LabeledContent("Card design", value: CardArtworkPicker.designName(for: account, catalog: CardArtworkLibrary.catalog))
                         }.accessibilityIdentifier("choose-card-design")
                     }
                 }
@@ -485,11 +484,11 @@ struct AccountDetailView: View {
                             if let mask = details.mask { LabeledContent("Ending in", value: mask) }
                             if let balance = details.currentBalance { LabeledContent("Current balance", value: Money.format(balance)) }
                         }
-                        Text("Balances and bank activity update automatically. Your bank may take time to post new purchases.").font(.footnote).foregroundStyle(.secondary)
+                        Text("Balances and bank activity update automatically. Your bank may take time to post new purchases.").font(.footnote).foregroundStyle(Ink.muted)
                     }.paperListRows()
                 }
-                Section("Purchases (\(purchases.count))") {
-                    if purchases.isEmpty { Text("Your purchases for this account will appear here.").foregroundStyle(.secondary) }
+                Section(caps: "Purchases (\(purchases.count))") {
+                    if purchases.isEmpty { Text("Your purchases for this account will appear here.").foregroundStyle(Ink.muted) }
                     ForEach(purchases) { expense in
                         Button { selectedExpense = expense } label: { ExpenseListRow(expense: expense) }.buttonStyle(.plain)
                     }
@@ -549,5 +548,17 @@ struct PossibleSubscriptionsView: View {
             }
         }.paperForm().navigationTitle("Possible subscriptions")
             .pullToRefresh(.accounts)
+    }
+}
+
+private struct AccountRowLabel: View {
+    let name, detail, symbol: String
+    @ScaledMetric(relativeTo: .body) private var size = 36.0
+    var body: some View {
+        HStack(spacing: 12) {
+            Image(systemName: symbol).font(.system(size: size * 0.42)).foregroundStyle(Ink.action)
+                .frame(width: size, height: size).background(Ink.periodControl, in: RoundedRectangle(cornerRadius: size * 0.28)).accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) { Text(name); Text(detail).font(.caption).foregroundStyle(Ink.muted) }
+        }
     }
 }

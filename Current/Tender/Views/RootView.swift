@@ -12,10 +12,8 @@ struct RootView: View {
     @State private var novaWake: TenderVoiceRequest.Input?
     @State private var embeddedNova: TenderVoiceRequest.Input?
     @State private var novaMessagesPresented = false
-    @State private var novaOrigin: CGPoint?
     @State private var dockHeight: CGFloat = 76
     private var showsMenu: Bool { embeddedNova == nil && (tab != 1 || !budgetEditing) }
-    @State private var novaCaptureToggle = UUID()
     @State private var voiceRequest = TenderVoiceRequest.shared
     @State private var settingsPath: [SettingsRoute] = []
     @State private var settingsRootID = UUID()
@@ -44,38 +42,29 @@ struct RootView: View {
             // The dock floats over full-height pages. Only the scrollable
             // content needs extra room at its end.
             .environment(\.floatingDockHeight, showsMenu || embeddedNova != nil ? dockHeight : 0)
-            .environment(\.novaWeaveOrigin, embeddedNova == nil ? nil : novaOrigin)
-            .allowsHitTesting(!novaMessagesPresented)
-            .accessibilityHidden(novaMessagesPresented)
+            .environment(\.settingsShortcut, SettingsShortcut(avatar: settingsAvatar) { tab = 4 })
             if let embeddedNova {
                 VoiceModeView(
                     initialRequest: embeddedNova,
                     onHome: { closeNova(); tab = 0 },
                     embeddedMessages: $novaMessagesPresented,
-                    embeddedCaptureToggle: novaCaptureToggle,
+                    onBarHeight: { dockHeight = $0 },
                     closeInline: closeNova
                 )
-                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
-                    if !novaMessagesPresented { dockHeight = height }
-                }
                 .zIndex(1)
+                .transition(.barSwap(reduceMotion: reduceMotion))
             } else if showsMenu {
-                MoneyDock(tab: $tab, novaOrigin: $novaOrigin, nova: activateNova)
+                MoneyDock(tab: $tab, nova: activateNova)
                     .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { dockHeight = $0 }
                     .accessibilityElement(children: .contain)
                     .accessibilityIdentifier("money-dock")
-            }
-        }
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            if novaMessagesPresented {
-                NovaDock(messagesPresented: $novaMessagesPresented,
-                         toggleCapture: { novaCaptureToggle = UUID() },
-                         close: closeNova)
-                    .accessibilityElement(children: .contain)
-                    .accessibilityIdentifier("nova-dock")
+                    .transition(.barSwap(reduceMotion: reduceMotion))
             }
         }
         .background { PaperBackground() }
+        // Every color in the app follows this, so greens turn blue while Nova is on.
+        .environment(\.paletteMood, embeddedNova == nil ? .green : .sea)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.9), value: embeddedNova == nil)
         .task(id: store.ledger.profilePhoto?.croppedImage) {
             settingsAvatar = store.ledger.profilePhoto.flatMap { photo in
                 ProfilePhotoProcessing.tabIcon(at: store.attachmentURL(photo.croppedImage))
@@ -230,6 +219,18 @@ struct RootView: View {
         }
     }
 }
+/// Swaps the menu and Nova's bar. The bar on its way out stops taking taps at once,
+/// so a quick tap always reaches the one that is arriving.
+private struct BarSwap: ViewModifier {
+    let shown: Bool
+    func body(content: Content) -> some View { content.opacity(shown ? 1 : 0).allowsHitTesting(shown) }
+}
+private extension AnyTransition {
+    static func barSwap(reduceMotion: Bool) -> AnyTransition {
+        reduceMotion ? .identity : .modifier(active: BarSwap(shown: false), identity: BarSwap(shown: true)).animation(.easeOut(duration: 0.2))
+    }
+}
+
 struct OverviewView: View {
     @Environment(LedgerStore.self) private var store
     @AppStorage(QuickActionsIntent.setupKey) private var quickAccessReady = false
@@ -243,23 +244,50 @@ struct OverviewView: View {
     private var focusedAccount: Account? { ledger.activeAccounts.first { $0.id == selectedWalletID } ?? ledger.primaryAccount }
     private var recentTransactions: [AccountActivityEntry] { Array(ledger.accountActivity(for: focusedAccount).prefix(4)) }
     @State private var activitySection = 0
+    @Environment(\.floatingDockHeight) private var dockHeight
+    /// Where the wallet starts inside the page. The deep green begins there.
+    @State private var horizon: CGFloat = 273
+    @State private var scrolled = false
+    private static let skyOverlap: CGFloat = 140
+
     var body: some View {
-        VStack(spacing: 0) {
-            TimelineView(.periodic(from: .now, by: 60)) { context in
-                HomeHeader(now: context.date, avatar: avatar, tab: $tab) { sheet = .expense }
+        homeContent
+            .background { HomeEdges() }
+            .overlay(alignment: .top) {
+                // Keeps the clock and battery readable once the page moves under them.
+                Color.clear.frame(height: 0).background(Ink.paper, ignoresSafeAreaEdges: .top)
+                    .opacity(scrolled ? 1 : 0).allowsHitTesting(false).accessibilityHidden(true)
             }
-            .padding(.horizontal, 16).padding(.vertical, 10)
-            .frame(maxWidth: 700)
-            homeContent
-        }
-        .foregroundStyle(Ink.green)
-        .background { PaperBackground() }
-        .navigationTitle("Home")
-        .toolbar(.hidden, for: .navigationBar)
+            .foregroundStyle(Ink.green)
+            .navigationTitle("Home")
+            .toolbar(.hidden, for: .navigationBar)
     }
 
     private var homeContent: some View {
-        PaperScreen(usesStandardHeader: false) {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 20) { homeSections }
+                .padding(.horizontal, 16).padding(.top, 10).padding(.bottom, dockHeight + 28)
+                .frame(maxWidth: 700).frame(maxWidth: .infinity)
+                .background { HomeSky(horizon: horizon + Self.skyOverlap).padding(.top, -Self.skyOverlap) }
+                .coordinateSpace(.named("home-page"))
+        }
+        .scrollIndicators(.hidden).scrollDismissesKeyboard(.interactively)
+        .onScrollGeometryChange(for: Bool.self) { $0.contentOffset.y + $0.contentInsets.top > 12 } action: { _, moved in
+            withAnimation(.easeOut(duration: 0.15)) { scrolled = moved }
+        }
+        .onAppear { TenderTrace.point(.screen, source: #fileID, line: #line) }
+        .navigationDestination(isPresented: Binding(get: { openAccount != nil }, set: { if !$0 { openAccount = nil } })) { if let account = openAccount { AccountDetailView(accountID: account.id) } }
+        .pullToRefresh(.accounts)
+    }
+
+    private func marksHorizon<V: View>(_ view: V) -> some View {
+        view.onGeometryChange(for: CGFloat.self) { $0.frame(in: .named("home-page")).minY } action: { horizon = $0 + 12 }
+    }
+
+    @ViewBuilder private var homeSections: some View {
+            TimelineView(.periodic(from: .now, by: 60)) { context in
+                HomeHeader(now: context.date, avatar: avatar, tab: $tab) { sheet = .expense }
+            }
             TimelineView(.periodic(from: .now, by: 60)) { context in
                 HomeProgress(now: context.date, tab: $tab)
             }
@@ -267,45 +295,44 @@ struct OverviewView: View {
                 HStack(spacing: 0) {
                     NavigationLink { ExploreTenderView(sheet: $sheet) } label: {
                         Label("What makes MoneyApp different ›", systemImage: "sparkles")
-                            .font(.footnote.bold()).padding(.leading, 13)
+                            .font(.subheadline.weight(.medium)).lineLimit(1).minimumScaleFactor(0.7).padding(.leading, 15).frame(minHeight: 44).contentShape(Rectangle())
                     }
                     Button { hideTour = true } label: {
-                        Image(systemName: "xmark").font(.caption.bold()).frame(width: 40, height: 40)
+                        Image(systemName: "xmark").font(.caption.bold()).frame(width: 44, height: 44).contentShape(Rectangle())
                     }.accessibilityLabel("Dismiss")
-                }.buttonStyle(.plain).background(Ink.accent.opacity(0.18), in: Capsule())
-                    .overlay { Capsule().stroke(Ink.line.opacity(0.7)).allowsHitTesting(false) }
+                }.buttonStyle(.plain).foregroundStyle(Ink.heading).raisedPill(Capsule())
             }
-            Text("ACCOUNTS").font(.caption.bold()).tracking(1.2).foregroundStyle(Ink.muted)
-            if ledger.isDemo { Label("Sample ledger · not connected to a bank", systemImage: "sparkle").font(.caption).foregroundStyle(Ink.muted) }
+            Text("ACCOUNTS").font(.footnote.weight(.semibold)).tracking(1.1).foregroundStyle(SkyInk.muted).padding(.bottom, -8)
+            if ledger.isDemo { Label("Sample ledger · not connected to a bank", systemImage: "sparkle").font(.caption).foregroundStyle(SkyInk.muted)
+                .padding(.horizontal, 10).padding(.vertical, 5).background(Ink.paper.opacity(0.65), in: Capsule()) }
             if store.cloudState.enabled, let message = store.cloudMessage {
-                Label(message, systemImage: "icloud.slash").font(.footnote).foregroundStyle(Ink.warning)
+                Label(message, systemImage: "icloud.slash").font(.footnote.weight(.medium)).foregroundStyle(Ink.warning)
+                    .padding(.horizontal, 12).padding(.vertical, 9).background(Ink.card, in: RoundedRectangle(cornerRadius: 14))
             }
             if ledger.activeAccounts.isEmpty {
-                VStack(alignment: .leading, spacing: 20) {
+                marksHorizon(VStack(alignment: .leading, spacing: 20) {
                     Label("Add an account or cash wallet", systemImage: "wallet.bifold").font(.title3.weight(.semibold))
                     Button { sheet = .account } label: { Label("Add your first account", systemImage: "plus.circle").frame(minHeight: 44) }
                         .buttonStyle(.plain)
-                }.banknoteCard()
+                }.walletPanel())
             } else if let current = focusedAccount {
                 VStack(alignment: .leading, spacing: 10) {
-                    LeatherWalletView(accounts: ledger.activeAccounts, initialAccount: current, total: ledger.available,
-                        onSelect: { selectedWalletID = $0 }, onOpen: { openAccount = $0 })
+                    marksHorizon(WalletView(accounts: ledger.activeAccounts, initialAccount: current, primaryID: ledger.primaryAccount?.id, total: ledger.available,
+                        onSelect: { selectedWalletID = $0 }, onOpen: { openAccount = $0 }))
                     if ledger.activeAccounts.count > 1 {
                         HStack(spacing: 6) {
                             ForEach(ledger.activeAccounts.prefix(12)) { account in
-                                Capsule().fill(Ink.accent.opacity(account.id == current.id ? 1 : 0.35))
+                                Capsule().fill(OnSea.accent.opacity(account.id == current.id ? 1 : 0.4))
                                     .frame(width: account.id == current.id ? 18 : 6, height: 6)
                             }
                         }.frame(maxWidth: .infinity).accessibilityHidden(true)
                     }
-                    BankSyncStatusView()
+                    BankSyncStatusView(onSea: true)
                 }
             }
             PaperCard {
-                Picker("Activity", selection: $activitySection) {
-                    Text("Transactions").tag(0)
-                    Text("Subscriptions").tag(1)
-                }.pickerStyle(.segmented).accessibilityIdentifier("home-activity-switch")
+                PaperSegments(title: "Activity", selection: $activitySection, options: [(0, "Transactions"), (1, "Subscriptions")])
+                    .accessibilityIdentifier("home-activity-switch")
                 if activitySection == 0 {
                     if recentTransactions.isEmpty {
                         Text("No transactions yet.").font(.subheadline).foregroundStyle(Ink.muted)
@@ -377,97 +404,51 @@ struct OverviewView: View {
                     .font(.subheadline.weight(.semibold)).accessibilityIdentifier("setup-quick-access")
                 }
             }
-        }
-        .navigationDestination(isPresented: Binding(get: { openAccount != nil }, set: { if !$0 { openAccount = nil } })) { if let account = openAccount { AccountDetailView(accountID: account.id) } }
-
-        .pullToRefresh(.accounts)
     }
 }
 
 private struct MoneyDock: View {
     @Binding var tab: Int
-    @Binding var novaOrigin: CGPoint?
     let nova: () -> Void
     @Namespace private var selection
     @Environment(\.accessibilityReduceMotion) private var reduced
     @Environment(\.accessibilityReduceTransparency) private var solid
-    private func item(_ id: Int, _ name: String, _ icon: String) -> some View {
+    private func item(_ id: Int, _ name: String, _ icon: String, _ tone: Color) -> some View {
         Button { tab = id } label: {
             VStack(spacing: 3) {
                 Image(systemName: icon).symbolVariant(tab == id ? .fill : .none).font(.title3).frame(height: 25)
-                Text(name).font(.caption2.bold()).lineLimit(1).minimumScaleFactor(0.65)
-            }.frame(maxWidth: .infinity, minHeight: 56)
+                Text(name).font(.caption2.weight(tab == id ? .bold : .semibold)).lineLimit(1).minimumScaleFactor(0.65)
+            }.foregroundStyle(tab == id ? Tone.ink : Ink.green)
+                .frame(maxWidth: .infinity, minHeight: 60)
                  .background {
                     if tab == id {
-                        Capsule().fill(Ink.accent.opacity(0.28))
+                        Capsule().fill(tone)
                             .matchedGeometryEffect(id: "selection", in: selection)
                     }
                 }.contentShape(Rectangle())
         }.accessibilityLabel(name).accessibilityAddTraits(tab == id ? .isSelected : [])
+            .accessibilityShowsLargeContentViewer { Label(name, systemImage: icon) }
     }
     var body: some View {
         HStack(spacing: 0) {
-            item(0, "Home", "square.grid.2x2")
-            item(1, "Budgets", "chart.pie")
-            item(3, "Groceries", "basket")
-            item(2, "Activity", "chart.xyaxis.line")
+            item(0, "Home", "square.grid.2x2", Tone.home)
+            item(1, "Budgets", "chart.pie", Tone.budget)
+            item(3, "Groceries", "basket", Tone.grocery)
+            item(2, "Activity", "chart.xyaxis.line", Tone.activity)
             Button(action: nova) {
                 VStack(spacing: 3) {
                     AssistantOrb(size: 29, isPlaying: false).frame(height: 25)
-                        .onGeometryChange(for: CGPoint.self) { proxy in
-                            let frame = proxy.frame(in: .global)
-                            return CGPoint(x: frame.midX, y: frame.midY)
-                        } action: { novaOrigin = $0 }
-                    Text("Nova").font(.caption2.bold())
-                }.frame(maxWidth: .infinity, minHeight: 56).contentShape(Rectangle())
+                    Text("Nova").font(.caption2.weight(.semibold))
+                }.frame(maxWidth: .infinity, minHeight: 60).contentShape(Rectangle())
             }.accessibilityLabel("Nova").accessibilityIdentifier("open-voice")
                 .accessibilityHint("Open Nova")
-        }.buttonStyle(.plain).foregroundStyle(Ink.green).padding(5)
+                .accessibilityShowsLargeContentViewer { Text("Nova") }
+        }.dynamicTypeSize(...DynamicTypeSize.xLarge) // Fixed width, so a long press shows each name large instead.
+            .buttonStyle(.plain).foregroundStyle(Ink.green).padding(5)
             .animation(reduced ? nil : .snappy(duration: 0.32), value: tab)
-            .dockGlass(Capsule(), solid: solid)
-            .shadow(color: .black.opacity(0.18), radius: 12, y: 5)
+            .dockSurface(Capsule(), solid: solid)
+            .shadow(color: Tone.shade, radius: 11, y: 5)
             .frame(maxWidth: 550).padding(.horizontal, 12).padding(.vertical, 5)
-    }
-}
-
-private struct NovaDock: View {
-    @Binding var messagesPresented: Bool
-    let toggleCapture: () -> Void
-    let close: () -> Void
-    @Environment(\.accessibilityReduceTransparency) private var solid
-
-    private func item(_ name: String, icon: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            VStack(spacing: 3) {
-                Image(systemName: icon).font(.title3.weight(.semibold)).frame(height: 25)
-                Text(name).font(.caption2.bold())
-            }.frame(maxWidth: .infinity, minHeight: 56).contentShape(Rectangle())
-        }.accessibilityLabel(name)
-    }
-
-    var body: some View {
-        HStack(spacing: 0) {
-            Button(action: toggleCapture) {
-                VStack(spacing: 3) {
-                    AssistantOrb(size: 29, isPlaying: true).frame(height: 25)
-                    Text("Nova").font(.caption2.bold())
-                }.frame(maxWidth: .infinity, minHeight: 56).contentShape(Rectangle())
-            }
-            .accessibilityLabel("Nova")
-            .accessibilityHint("Start or stop listening")
-            .accessibilityIdentifier("nova-capture-toggle")
-            item("Message", icon: messagesPresented ? "bubble.left.fill" : "bubble.left") {
-                messagesPresented.toggle()
-            }
-            .accessibilityIdentifier("nova-message-toggle")
-            .accessibilityAddTraits(messagesPresented ? .isSelected : [])
-            item("Close", icon: "xmark") { close() }
-                .accessibilityIdentifier("nova-close")
-        }
-        .buttonStyle(.plain).foregroundStyle(Ink.green).padding(5)
-        .dockGlass(Capsule(), solid: solid)
-        .shadow(color: .black.opacity(0.18), radius: 12, y: 5)
-        .frame(maxWidth: 550).padding(.horizontal, 12).padding(.vertical, 5)
     }
 }
 
@@ -478,7 +459,6 @@ private struct HomeHeader: View {
     let avatar: UIImage?
     @Binding var tab: Int
     let add: () -> Void
-    @Environment(\.accessibilityReduceTransparency) private var solid
 
     private var greeting: String {
         let hour = Calendar.current.component(.hour, from: now)
@@ -491,26 +471,22 @@ private struct HomeHeader: View {
         HStack {
             VStack(alignment: .leading, spacing: 2) {
                 Text(now, format: .dateTime.weekday(.wide).month(.abbreviated).day())
-                    .font(.subheadline.weight(.semibold)).foregroundStyle(Ink.muted)
-                Text(greeting).font(.title2.bold()).minimumScaleFactor(0.75).accessibilityAddTraits(.isHeader)
+                    .font(.subheadline.weight(.medium)).foregroundStyle(SkyInk.muted)
+                Text(greeting).font(.title2.bold()).foregroundStyle(Ink.heading).minimumScaleFactor(0.75).accessibilityAddTraits(.isHeader)
             }
             Spacer()
             Button(action: add) {
-                Image(systemName: "plus").font(.headline).frame(width: 44, height: 44)
-                .moneyGlass(Circle(), interactive: true, solid: solid)
+                AddGlyph()
             }.accessibilityLabel("Add manual expense").accessibilityIdentifier("Record Purchase")
             Button { tab = 4 } label: {
-                Group {
-                    if let avatar { Image(uiImage: avatar).resizable().scaledToFill() }
-                    else { Image(systemName: "person.crop.circle.badge.gearshape").font(.title) }
-                }.frame(width: 44, height: 44).clipShape(Circle())
-                .moneyGlass(Circle(), interactive: true, solid: solid)
+                SettingsAvatar(avatar: avatar)
             }.accessibilityLabel("Settings")
         }.buttonStyle(.plain)
     }
 }
 
 private struct HomeProgress: View {
+    @Environment(\.dynamicTypeSize) private var textSize
     @Environment(LedgerStore.self) private var store
     let now: Date
     @Binding var tab: Int
@@ -527,31 +503,27 @@ private struct HomeProgress: View {
         let done = items.filter { $0.checked || $0.purchasedAt != nil }.count
         let bills = ledger.fixedExpenses(at: interval.start)
         let paid = bills.filter { ledger.fixedOutstanding($0, at: interval.start) == 0 }.count
-        return HStack(spacing: 0) {
-            metric("Budget", plan.total > 0 ? ratio.formatted(.percent.precision(.fractionLength(0))) : "—", ratio, .blue, "chart.pie", 1)
-            Divider()
-            metric("Groceries", "\(done)/\(items.count)", Double(done) / Double(max(items.count, 1)), .green, "basket", 3)
-            Divider()
-            metric("Bills paid", "\(paid)/\(bills.count)", Double(paid) / Double(max(bills.count, 1)), .orange, "calendar", 1)
-        }.fixedSize(horizontal: false, vertical: true).padding(.vertical, 9).padding(.horizontal, 4)
-            .background(Ink.card, in: RoundedRectangle(cornerRadius: 20))
-            .overlay { RoundedRectangle(cornerRadius: 20).stroke(Ink.rule).allowsHitTesting(false) }
+        return HStack(spacing: 8) {
+            metric("Budget", plan.total > 0 ? ratio.formatted(.percent.precision(.fractionLength(0))) : "—", ratio, Tone.budget, "chart.pie", 1)
+            metric("Groceries", "\(done)/\(items.count)", Double(done) / Double(max(items.count, 1)), Tone.grocery, "basket", 3)
+            metric("Bills paid", "\(paid)/\(bills.count)", Double(paid) / Double(max(bills.count, 1)), Tone.bills, "calendar", 1)
+        }.fixedSize(horizontal: false, vertical: true)
     }
 
     private func metric(_ title: String, _ value: String, _ fraction: Double, _ color: Color, _ symbol: String, _ id: Int) -> some View {
         Button { tab = id } label: {
-            HStack(spacing: 5) {
+            HStack(spacing: 6) {
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(value).font(.headline.bold())
-                    Text(title).font(.caption.weight(.semibold)).foregroundStyle(Ink.muted)
-                }.lineLimit(1).minimumScaleFactor(0.65)
-                ZStack {
-                    Circle().stroke(color.opacity(0.18), lineWidth: 4)
-                    Circle().trim(from: 0, to: min(max(fraction, 0), 1))
-                        .stroke(color, style: StrokeStyle(lineWidth: 4, lineCap: .round)).rotationEffect(.degrees(-90))
-                    Image(systemName: symbol).font(.system(size: 10)).foregroundStyle(color)
-                }.frame(width: 25, height: 25).accessibilityHidden(true)
-            }.frame(maxWidth: .infinity, minHeight: 44).contentShape(Rectangle())
+                    Text(value).font(.headline).foregroundStyle(Tone.ink)
+                    Text(title).font(.caption.weight(.medium)).foregroundStyle(Tone.soft)
+                }.lineLimit(1).minimumScaleFactor(0.5).frame(maxWidth: .infinity, alignment: .leading)
+                if !textSize.isAccessibilitySize {
+                    ToneRing(fraction: fraction, line: 4) {
+                        Image(systemName: symbol).font(.system(size: 11, weight: .medium)).foregroundStyle(Tone.ink)
+                    }.frame(width: 30, height: 30).accessibilityHidden(true)
+                }
+            }.padding(.leading, 13).padding(.trailing, 11).frame(maxWidth: .infinity, minHeight: 58, maxHeight: .infinity)
+                .toneCard(color).contentShape(Rectangle())
         }.buttonStyle(.plain).accessibilityLabel(title).accessibilityValue(value)
     }
 }
@@ -561,7 +533,7 @@ private struct ExploreTenderView: View {
 
     var body: some View {
         List {
-            Section("Quick Actions") {
+            Section(caps: "Quick Actions") {
                 Button { sheet = .shopping } label: {
                     Label("Shopping Mode", systemImage: "basket")
                 }.accessibilityIdentifier("open-shopping")
@@ -572,7 +544,7 @@ private struct ExploreTenderView: View {
                     Label("Open Quick Actions", systemImage: "hand.tap")
                 }
             }.paperListRows()
-            Section("Tips") {
+            Section(caps: "Tips") {
                 NavigationLink { BudgetView() } label: {
                     VStack(alignment: .leading, spacing: 4) {
                         Label("Plan with envelopes", systemImage: "chart.pie")
@@ -591,18 +563,21 @@ private struct ExploreTenderView: View {
         }.paperForm().navigationTitle("Explore Money App")
     }
 }
-private struct LeatherWalletView: View {
+private struct WalletView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var textSize
     let accounts: [Account]
     let initialAccount: Account
+    let primaryID: UUID?
     let total: Int64
     let onSelect: (UUID) -> Void
     let onOpen: (Account) -> Void
     @State private var order: [UUID] = []
     @State private var revealed = false
+    /// How far the back cards fan out, and how high the whole deck sits.
     @State private var lift: CGFloat = 0
-    @State private var tilt = 0.0
+    @State private var rise: CGFloat = 0
+    private static let clearOfPocket: CGFloat = -122
     @State private var balanceVisible = false
     @State private var cardInFront = false
     @State private var dragX: CGFloat = 0
@@ -613,62 +588,59 @@ private struct LeatherWalletView: View {
     @State private var stackNudge: CGFloat = 0
     @State private var switching = false
     @State private var swipeTask: Task<Void, Never>?
-    private var height: CGFloat { textSize.isAccessibilitySize ? 520 : 350 }
+    private let cardTop: CGFloat = 12
+    private let pocketTop: CGFloat = 100
+    @State private var width: CGFloat = 358
+    private var cardWidth: CGFloat { width * 0.883 }
+    private var cardHeight: CGFloat { textSize.isAccessibilitySize ? 330 : (cardWidth * 0.633).rounded() }
+    private var height: CGFloat { cardTop + cardHeight + 64 }
     private var deck: [Account] {
         let ids = order.isEmpty ? [initialAccount.id] + accounts.filter { $0.id != initialAccount.id }.map(\.id) : order
         return ids.compactMap { id in accounts.first { $0.id == id } } + accounts.filter { !ids.contains($0.id) }
     }
     var body: some View {
-        GeometryReader { geometry in
-            let width = min(geometry.size.width - 4, 460)
-            let cardHeight: CGFloat = textSize.isAccessibilitySize ? 330 : width * 0.56
-            ZStack {
-                RoundedRectangle(cornerRadius: 25)
-                    .fill(LinearGradient(colors: [Color(red: 0.47, green: 0.28, blue: 0.20), Color(red: 0.22, green: 0.11, blue: 0.08)], startPoint: .topLeading, endPoint: .bottomTrailing))
-                    .overlay { LeatherGrain().clipShape(RoundedRectangle(cornerRadius: 25)) }
-                    .overlay { RoundedRectangle(cornerRadius: 21).inset(by: 6).stroke(.white.opacity(0.16), lineWidth: 1) }
-                    .frame(width: width, height: 222)
-                    .shadow(color: .black.opacity(0.3), radius: 14, y: 12)
-                    .offset(y: 48 + lift * 18)
-                ForEach(Array(deck.enumerated()), id: \.element.id) { index, card in
-                    deckCard(card, index: index, width: width, height: cardHeight)
-                }
-                pocket(width: width)
-                    .frame(width: width, height: textSize.isAccessibilitySize ? 195 : 168)
-                    .shadow(color: .black.opacity(0.22), radius: 5, y: -3)
-                    .offset(y: (textSize.isAccessibilitySize ? 106 : 72) + lift * 18)
-                    .zIndex(100)
-                    .allowsHitTesting(false)
-                // Keep controls above the lifted cards as well as the leather pocket.
-                walletControls(width: width)
-                    .frame(width: width, height: textSize.isAccessibilitySize ? 195 : 168)
-                    .offset(y: (textSize.isAccessibilitySize ? 106 : 72) + lift * 18)
-                    .zIndex(300)
-            }.frame(width: geometry.size.width, height: height)
-        }.frame(height: height)
+        ZStack(alignment: .top) {
+            WalletSurface.Back()
+                .frame(width: width, height: height - 57)
+                .shadow(color: .black.opacity(0.28), radius: 12, y: 8)
+                .offset(y: 49)
+            ForEach(Array(deck.enumerated()), id: \.element.id) { index, card in
+                deckCard(card, index: index)
+            }
+            WalletSurface.Front()
+                .frame(width: width, height: height - 8 - pocketTop)
+                .shadow(color: .black.opacity(0.22), radius: 5, y: -3)
+                .offset(y: pocketTop)
+                .zIndex(100)
+                .allowsHitTesting(false)
+            // Controls stay above the lifted cards as well as the pocket.
+            walletControls.zIndex(300)
+        }.frame(maxWidth: .infinity).frame(height: height, alignment: .top)
+            .onGeometryChange(for: CGFloat.self) { min($0.size.width, 460) } action: { width = $0 }
             .task(id: revealed) { await animateReveal() }
             .onChange(of: accounts.map(\.id)) { _, _ in
                 order = deck.map(\.id)
                 if let current = deck.first { onSelect(current.id) }
-                if deck.count < 2 { withAnimation(.spring(duration: 0.25)) { tilt = 0 } }
             }
             .onDisappear {
                 swipeTask?.cancel(); switching = false; outgoingID = nil; placingAtBack = false
                 dragX = 0; dragY = 0; dragAngle = 0; stackNudge = 0
             }
     }
-    private func deckCard(_ card: Account, index: Int, width: CGFloat, height: CGFloat) -> some View {
+    private func deckCard(_ card: Account, index: Int) -> some View {
         let depth = CGFloat(min(index, 3))
         let outgoing = outgoingID == card.id || (outgoingID == nil && index == 0)
         let z = placingAtBack && outgoingID == card.id ? Double(180 - deck.count) : Double(200 - index)
         return WalletCard(account: card,
-                                 balanceVisible: (index == 0 || outgoingID == card.id) && balanceVisible)
-            .frame(width: width * 0.88, height: height)
-            .scaleEffect(1 + lift * 0.025 - depth * 0.025 * lift)
-            .rotationEffect(.degrees((index == 0 ? tilt : Double(depth) * 3 * Double(lift)) + (outgoing ? dragAngle : 0)))
-            .shadow(color: .black.opacity(0.4), radius: 8 + lift * 10, y: 8 + lift * 8)
-            .offset(x: depth * 12 * lift + (outgoing ? dragX : 0) + stackNudge,
-                    y: -lift * (textSize.isAccessibilitySize ? 92 : 72) + depth * 7 * lift + (outgoing ? dragY : 0))
+                                 balanceVisible: (index == 0 || outgoingID == card.id) && balanceVisible,
+                                 isPrimary: card.id == primaryID)
+            .frame(width: cardWidth, height: cardHeight)
+            .overlay { RoundedRectangle(cornerRadius: 17).fill(.black.opacity(index == 0 || outgoing ? 0 : 0.22)).allowsHitTesting(false) }
+            .scaleEffect(1 - depth * 0.03 * lift)
+            .rotationEffect(.degrees(Double(depth) * 1.6 * Double(lift) + (outgoing ? dragAngle : 0)))
+            .shadow(color: .black.opacity(index < 2 ? 0.34 : 0), radius: 7, y: 5)
+            .offset(x: depth * 5 * lift + (outgoing ? dragX : 0) + stackNudge,
+                    y: cardTop + rise - depth * 6 * lift + (outgoing ? dragY : 0))
             .zIndex(cardInFront ? z : Double(50 - index))
             .opacity(index < 4 || outgoingID == card.id ? 1 : 0)
             .contentShape(RoundedRectangle(cornerRadius: 17))
@@ -683,7 +655,7 @@ private struct LeatherWalletView: View {
                 .onEnded { value in
                     guard revealed, deck.count > 1, !switching else { return }
                     if (value.translation.width < -55 || value.predictedEndTranslation.width < -120) && abs(value.translation.width) > abs(value.translation.height) {
-                        nextCard(width: width, velocity: min(5, abs(value.predictedEndTranslation.width - value.translation.width) / width))
+                        nextCard(velocity: min(5, abs(value.predictedEndTranslation.width - value.translation.width) / width))
                     } else {
                         withAnimation(.spring(duration: 0.3, bounce: 0.1)) { dragX = 0; dragY = 0; dragAngle = 0 }
                     }
@@ -694,51 +666,48 @@ private struct LeatherWalletView: View {
             .accessibilityIdentifier(index == 0 ? "wallet-front-card" : "wallet-back-card-" + card.id.uuidString)
             .accessibilityAddTraits(.isButton)
             .accessibilityHint("Open card details. Swipe left for the next card.")
-            .accessibilityAction(named: "Next card") { nextCard(width: width) }
+            .accessibilityAction(named: "Next card") { nextCard() }
             .accessibilityHidden(index != 0 || !revealed)
     }
-    private func pocket(width: CGFloat) -> some View {
-        LeatherPocket()
-            .fill(LinearGradient(colors: [Color(red: 0.49, green: 0.29, blue: 0.21), Color(red: 0.36, green: 0.18, blue: 0.12), Color(red: 0.29, green: 0.13, blue: 0.09)], startPoint: .topLeading, endPoint: .bottomTrailing))
-            .overlay { LeatherGrain().clipShape(LeatherPocket()) }
-            .overlay { LeatherPocket().stroke(.black.opacity(0.4), lineWidth: 1) }
-            .overlay { LeatherPocket().stroke(Color(red: 0.72, green: 0.48, blue: 0.33).opacity(0.6), style: StrokeStyle(lineWidth: 1, lineCap: .round, dash: [3, 4])).padding(7) }
+    private var walletControls: some View {
+        ZStack(alignment: .topLeading) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("TOTAL BALANCE").font(.caption2.weight(.semibold)).tracking(1.4)
+                Text(Money.format(total)).font(.title.bold().monospacedDigit()).tracking(-0.7).lineLimit(1).minimumScaleFactor(0.55)
+            }.frame(maxWidth: max(0, width - 44 - 124), alignment: .leading)
+                .accessibilityElement(children: .combine).accessibilityIdentifier("wallet-total-balance")
+                .opacity(revealed ? 0 : 1)
+                .offset(x: 22, y: pocketTop + 24)
+            Text("moneyapp").font(.system(.footnote, design: .serif).weight(.semibold)).tracking(3).opacity(revealed ? 0 : 0.9)
+                .offset(x: 22, y: height - 58).accessibilityHidden(true)
+            Button { nextCard() } label: {
+                Label("Next card", systemImage: "arrow.left").font(.subheadline.weight(.medium)).lineLimit(1).padding(.horizontal, 14)
+                    .frame(height: 36).background(WalletSurface.pill, in: Capsule()).frame(minHeight: 44).contentShape(Rectangle())
+            }.buttonStyle(.plain).opacity(revealed && deck.count > 1 ? 1 : 0)
+                .disabled(!revealed || deck.count < 2 || switching).accessibilityIdentifier("wallet-next-card")
+                .accessibilityHidden(!revealed || deck.count < 2)
+                .offset(x: 21, y: height - 58)
+            Button { revealed.toggle() } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "arrow.up").rotationEffect(.degrees(revealed ? 180 : 0))
+                    ZStack {
+                        Text("Reveal").opacity(revealed ? 0 : 1)
+                        Text("Hide").opacity(revealed ? 1 : 0)
+                    }
+                }.font(.subheadline.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.6)
+                    .dynamicTypeSize(...DynamicTypeSize.xxLarge)
+                    .foregroundStyle(revealed ? WalletSurface.text : WalletSurface.buttonText)
+                    .frame(width: 112, height: revealed ? 36 : 44)
+                    .background(revealed ? WalletSurface.pill : WalletSurface.button, in: Capsule())
+                    .frame(width: 112, height: 44).contentShape(Rectangle())
+            }.buttonStyle(.plain).disabled(switching).accessibilityIdentifier("wallet-reveal")
+                .accessibilityLabel(revealed ? "Hide card" : "Reveal card")
+                .offset(x: width - 21 - 112, y: revealed ? height - 58 : pocketTop + 27)
+        }.frame(width: width, height: height, alignment: .topLeading)
+            .foregroundStyle(WalletSurface.text)
+            .animation(reduceMotion ? nil : .easeInOut(duration: 0.24), value: revealed)
     }
-    private func walletControls(width: CGFloat) -> some View {
-        VStack(spacing: 8) {
-            HStack(alignment: .center, spacing: 12) {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("TOTAL BALANCE").font(.system(.caption2, design: .monospaced).weight(.semibold)).tracking(1.8)
-                    Text(Money.format(total)).font(.system(.title2, design: .serif).weight(.semibold)).lineLimit(1).minimumScaleFactor(0.65)
-                }.accessibilityElement(children: .combine).accessibilityIdentifier("wallet-total-balance")
-                Spacer(minLength: 0)
-                Button { revealed.toggle() } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: "arrow.up").rotationEffect(.degrees(revealed ? 180 : 0))
-                            .animation(.easeInOut(duration: 0.18), value: revealed)
-                        ZStack {
-                            Text("Reveal").opacity(revealed ? 0 : 1)
-                            Text("Hide").opacity(revealed ? 1 : 0)
-                        }.animation(.easeInOut(duration: 0.16), value: revealed)
-                    }.font(.subheadline.weight(.semibold)).lineLimit(1)
-                        .frame(width: 112, height: 44)
-                        .background(.black.opacity(0.22), in: Capsule())
-                        .overlay { Capsule().stroke(.white.opacity(0.2), lineWidth: 1) }
-                }.buttonStyle(.plain).disabled(switching).accessibilityIdentifier("wallet-reveal")
-                    .accessibilityLabel(revealed ? "Hide card" : "Reveal card")
-            }
-            HStack {
-                Text("moneyapp").font(.system(.caption, design: .serif).weight(.semibold)).tracking(3).opacity(0.48)
-                Spacer()
-                Button { nextCard(width: width) } label: { Label("Next card", systemImage: "arrow.left").font(.caption.weight(.medium)).frame(minHeight: 44) }
-                    .buttonStyle(.plain).opacity(revealed && deck.count > 1 ? 1 : 0)
-                    .disabled(!revealed || deck.count < 2 || switching).accessibilityIdentifier("wallet-next-card")
-                    .accessibilityHidden(!revealed || deck.count < 2)
-            }.frame(height: 44)
-        }.padding(.horizontal, 22).padding(.top, 25)
-            .foregroundStyle(Color(red: 0.98, green: 0.91, blue: 0.81))
-    }
-    @MainActor private func nextCard(width: CGFloat, velocity: Double = 1) {
+    @MainActor private func nextCard(velocity: Double = 1) {
         guard revealed, deck.count > 1, !switching else { return }
         let current = deck.map(\.id)
         if reduceMotion {
@@ -770,22 +739,25 @@ private struct LeatherWalletView: View {
     }
     @MainActor private func animateReveal() async {
         if reduceMotion {
-            lift = revealed ? 1 : 0; tilt = revealed && deck.count > 1 ? -7 : 0; cardInFront = revealed
+            lift = revealed ? 1 : 0; rise = revealed ? -4 : 0; cardInFront = revealed
             withAnimation(.easeOut(duration: 0.15)) { balanceVisible = revealed }
             return
         }
-        if !revealed && lift == 0 { return }
+        if !revealed && rise == 0 { return }
         do {
+            // Lift clear of the pocket, change sides, then settle.
             if revealed {
-                withAnimation(.spring(duration: 0.42, bounce: 0.12)) { lift = 1 }
-                try await Task.sleep(for: .milliseconds(180))
+                withAnimation(.easeOut(duration: 0.24)) { rise = Self.clearOfPocket }
+                try await Task.sleep(for: .milliseconds(220))
                 cardInFront = true
                 withAnimation(.easeOut(duration: 0.18)) { balanceVisible = true }
-                withAnimation(.spring(duration: 0.36, bounce: 0.18)) { tilt = deck.count > 1 ? -7 : 0 }
+                withAnimation(.spring(duration: 0.4, bounce: 0.14)) { rise = -4; lift = 1 }
             } else {
-                withAnimation(.easeOut(duration: 0.15)) { balanceVisible = false; tilt = 0 }
+                withAnimation(.easeOut(duration: 0.15)) { balanceVisible = false }
+                withAnimation(.easeOut(duration: 0.22)) { rise = Self.clearOfPocket; lift = 0 }
+                try await Task.sleep(for: .milliseconds(200))
                 cardInFront = false
-                withAnimation(.spring(duration: 0.44, bounce: 0.08)) { lift = 0 }
+                withAnimation(.spring(duration: 0.36, bounce: 0.08)) { rise = 0 }
             }
         } catch { }
     }
@@ -805,7 +777,7 @@ struct WalletRollingBalance: View {
     var body: some View {
         let characters = Array(Money.format(amount))
         GeometryReader { geometry in
-            let size = min(fontSize, geometry.size.width / (CGFloat(characters.count) * 0.66))
+            let size = min(fontSize, geometry.size.width / (CGFloat(characters.count) * 0.62))
             let line = size * 1.25
             HStack(alignment: .top, spacing: 0) {
                 ForEach(Array(characters.enumerated()), id: \.offset) { _, character in
@@ -818,10 +790,10 @@ struct WalletRollingBalance: View {
                         }.offset(y: -CGFloat(travel) * line * (1 - progress))
                             .frame(width: size * 0.64, height: line, alignment: .top).clipped()
                     } else {
-                        glyph(String(character)).frame(width: size * (character.isNumber || character == "$" ? 0.64 : 0.47), height: line)
+                        glyph(String(character)).frame(width: size * (character.isNumber || character == "$" ? 0.64 : character == "." || character == "," ? 0.32 : 0.47), height: line)
                     }
                 }
-            }.font(.system(size: size, weight: banknoteStyle ? .heavy : .medium, design: banknoteStyle ? .rounded : .serif).monospacedDigit())
+            }.font(.system(size: size, weight: banknoteStyle ? .heavy : .bold, design: banknoteStyle ? .rounded : .default).monospacedDigit())
                 .frame(maxWidth: .infinity, alignment: centered ? .center : .leading)
         }.frame(height: fontSize * 1.25)
             .accessibilityElement(children: .ignore).accessibilityLabel(Money.format(amount))
@@ -855,155 +827,11 @@ struct WalletRollingBalance: View {
     }
 }
 
-private struct WalletCard: View {
-    let account: Account
-    let balanceVisible: Bool
-    private var artwork: CardArtwork? { CardArtworkLibrary.catalog.artwork(for: account) }
-    var body: some View {
-        ZStack {
-            if account.isCash == true {
-                CashWalletCard(account: account, balanceVisible: balanceVisible)
-            } else if let artwork {
-                GeometryReader { geometry in
-                    Image(artwork.assetName).resizable().scaledToFit()
-                        .frame(width: geometry.size.width, height: geometry.size.height)
-                        .background(.black)
-                        .overlay(alignment: .bottomLeading) {
-                            VStack(alignment: .leading, spacing: 3) {
-                                HStack {
-                                    Text(account.bankAccountKey == nil ? "RECORDED AVAILABLE" : "BANK AVAILABLE")
-                                    Spacer(minLength: 4)
-                                    if let mask = account.bankDetails?.mask { Text("•••• " + mask) }
-                                }.font(.system(.caption2, design: .monospaced))
-                                WalletRollingBalance(amount: account.available, roll: balanceVisible)
-                            }.padding(10).foregroundStyle(.white)
-                                .background(.black.opacity(0.88), in: RoundedRectangle(cornerRadius: 10))
-                                .padding(10).opacity(balanceVisible ? 1 : 0)
-                        }
-                }.clipShape(RoundedRectangle(cornerRadius: 17))
-            } else {
-            cardSurface {
-                VStack(alignment: .leading, spacing: 12) {
-                    HStack(alignment: .top) {
-                        Text(account.bankDetails?.institutionName ?? account.name).font(.subheadline.weight(.semibold)).lineLimit(2)
-                        Spacer(minLength: 6)
-                        Image(systemName: "wave.3.right").font(.caption)
-                    }
-                    Spacer(minLength: 2)
-                    VStack(alignment: .leading, spacing: 5) {
-                        Text(account.bankAccountKey == nil ? "RECORDED AVAILABLE" : "BANK AVAILABLE").font(.system(.caption2, design: .monospaced)).tracking(1.3)
-                        WalletRollingBalance(amount: account.available, roll: balanceVisible)
-                    }.opacity(balanceVisible ? 1 : 0)
-                    HStack {
-                        Text("PRIMARY").font(.system(.caption2, design: .monospaced)).tracking(2)
-                        Spacer()
-                        if let mask = account.bankDetails?.mask { Text("•••• " + mask).font(.system(.caption, design: .monospaced)) }
-                    }
-                }.padding(20)
-            }
-            }
-        }
-    }
-    private func cardSurface<Content: View>(@ViewBuilder content: () -> Content) -> some View {
-        let palette = WalletCardPalette(institutionColor: account.bankDetails?.institutionPrimaryColor)
-        return ZStack {
-            LinearGradient(colors: palette.gradient, startPoint: .topLeading, endPoint: .bottomTrailing)
-            WalletEtching(ink: palette.etching)
-            LinearGradient(colors: [palette.etching.opacity(0.12), .clear, palette.etching.opacity(0.035)],
-                startPoint: .topLeading, endPoint: .bottomTrailing)
-            content()
-        }.foregroundStyle(palette.foreground)
-            .clipShape(RoundedRectangle(cornerRadius: 17))
-            .overlay { RoundedRectangle(cornerRadius: 17).stroke(palette.foreground.opacity(0.2), lineWidth: 1) }
-    }
-}
-
-private struct WalletCardPalette {
-    var gradient = [Color(red: 0.13, green: 0.22, blue: 0.19), Color(red: 0.035, green: 0.065, blue: 0.055)]
-    var foreground = Color(red: 0.95, green: 0.93, blue: 0.85)
-    var etching = Color.white
-
-    init(institutionColor: String?) {
-        guard let hex = institutionColor, hex.hasPrefix("#"), hex.utf8.count == 7,
-              let rgb = UInt32(hex.dropFirst(), radix: 16), rgb <= 0xFFFFFF else { return }
-        let red = Double((rgb >> 16) & 255) / 255
-        let green = Double((rgb >> 8) & 255) / 255
-        let blue = Double(rgb & 255) / 255
-        func linear(_ channel: Double) -> Double {
-            channel <= 0.04045 ? channel / 12.92 : pow((channel + 0.055) / 1.055, 2.4)
-        }
-        let luminance = 0.2126 * linear(red) + 0.7152 * linear(green) + 0.0722 * linear(blue)
-        // At this luminance, black and white have equal contrast. Shade away from the text color.
-        let darkText = luminance >= 0.1791287847
-        let lightening = darkText ? 0.20 : 0.0
-        foreground = darkText ? .black : .white
-        etching = darkText ? .white : .black
-        gradient = [Color(red: red, green: green, blue: blue),
-            Color(red: red * 0.80 + lightening, green: green * 0.80 + lightening, blue: blue * 0.80 + lightening)]
-    }
-}
-
-private struct LeatherPocket: Shape {
-    func path(in rect: CGRect) -> Path {
-        let w = rect.width, h = rect.height
-        return Path { path in
-            path.move(to: CGPoint(x: 0, y: 18))
-            path.addQuadCurve(to: CGPoint(x: 20, y: 1), control: .zero)
-            path.addLine(to: CGPoint(x: w * 0.22, y: 1))
-            path.addCurve(to: CGPoint(x: w * 0.5, y: 22), control1: CGPoint(x: w * 0.33, y: 1), control2: CGPoint(x: w * 0.39, y: 22))
-            path.addCurve(to: CGPoint(x: w * 0.78, y: 1), control1: CGPoint(x: w * 0.61, y: 22), control2: CGPoint(x: w * 0.67, y: 1))
-            path.addLine(to: CGPoint(x: w - 20, y: 1))
-            path.addQuadCurve(to: CGPoint(x: w, y: 18), control: CGPoint(x: w, y: 0))
-            path.addLine(to: CGPoint(x: w, y: h - 23))
-            path.addQuadCurve(to: CGPoint(x: w - 23, y: h), control: CGPoint(x: w, y: h))
-            path.addLine(to: CGPoint(x: 23, y: h))
-            path.addQuadCurve(to: CGPoint(x: 0, y: h - 23), control: CGPoint(x: 0, y: h))
-            path.closeSubpath()
-        }
-    }
-}
-
-private struct WalletEtching: View {
-    let ink: Color
-    var body: some View {
-        Canvas(rendersAsynchronously: true) { context, size in
-            for i in 0..<50 {
-                var path = Path()
-                let offset = CGFloat(i) * 5
-                path.move(to: CGPoint(x: size.width * 0.5 + offset, y: -10))
-                path.addCurve(to: CGPoint(x: size.width * 0.3 + offset, y: size.height + 10), control1: CGPoint(x: -offset, y: size.height * 0.55), control2: CGPoint(x: size.width + offset, y: size.height * 0.45))
-                context.stroke(path, with: .color(ink.opacity(0.045)), lineWidth: 0.5)
-            }
-        }.allowsHitTesting(false).accessibilityHidden(true)
-    }
-}
-
-private struct LeatherGrain: View {
-    var body: some View {
-        Canvas { context, size in
-            for i in 0..<1100 {
-                let x = CGFloat((i * 73 + 19) % 997) / 997 * size.width
-                let y = CGFloat((i * 137 + 41) % 991) / 991 * size.height
-                let dot = CGRect(x: x, y: y, width: i.isMultiple(of: 3) ? 1.5 : 0.7, height: 0.7)
-                context.fill(Path(ellipseIn: dot), with: .color(i.isMultiple(of: 2) ? .white.opacity(0.065) : .black.opacity(0.12)))
-            }
-        }.allowsHitTesting(false).accessibilityHidden(true)
-    }
-}
-
-// The original banknote surface stays dark green in both appearances. Ink.green
-// is a foreground color and becomes pale in Dark Mode, so it cannot be this fill.
 private extension View {
-    func banknoteCard() -> some View {
+    /// The empty wallet, shown until there is an account to put in it.
+    func walletPanel() -> some View {
         padding(24).frame(maxWidth: .infinity, alignment: .leading)
-            .foregroundStyle(Color(red: 0.97, green: 0.96, blue: 0.90))
-            .background {
-                ZStack {
-                    Color(red: 0.08, green: 0.23, blue: 0.18)
-                    Engraving(light: true).opacity(0.24)
-                }
-            }
-            .clipShape(RoundedRectangle(cornerRadius: 22))
-            .overlay(RoundedRectangle(cornerRadius: 22).inset(by: 7).stroke(.white.opacity(0.22), lineWidth: 0.5))
+            .foregroundStyle(WalletSurface.text)
+            .background { WalletSurface.Front() }
     }
 }

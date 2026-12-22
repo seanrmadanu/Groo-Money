@@ -16,7 +16,7 @@ struct GroceryPlanEditor: View {
         (!remind || date.addingTimeInterval(-3600) > Date())
     }
     var body: some View {
-        Form {
+        PaperForm {
             Section {
                 HStack {
                     TenderField("Item name", text: $name)

@@ -11,9 +11,9 @@ struct ItemDictationView: View {
     let onUse: (String) -> Void
 
     var body: some View {
-        Form {
+        PaperForm {
             Section {
-                TextField("Item name", text: $label, axis: .vertical)
+                TextField("Item name", text: $label, prompt: .hint("Item name"), axis: .vertical)
                     .textInputAutocapitalization(.never)
                     .disabled(speech.recording || speech.finishing)
                     .accessibilityIdentifier("dictated-item-name")
@@ -28,10 +28,10 @@ struct ItemDictationView: View {
                         .frame(minHeight: 44)
                 }
                 .disabled(speech.finishing)
-                if let message = speech.message { Text(message).foregroundStyle(.secondary) }
+                if let message = speech.message { Text(message).foregroundStyle(Ink.muted) }
             }
             if !alternatives.isEmpty {
-                Section("Other Matches") {
+                Section(caps: "Other Matches") {
                     ForEach(alternatives, id: \.self) { alternative in Button(alternative) { label = alternative } }
                 }
             }

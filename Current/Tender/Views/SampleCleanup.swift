@@ -6,33 +6,33 @@ struct SampleCleanupView: View {
     @State private var selection = PersonalLedgerSelection()
     @State private var confirm = false
     var body: some View {
-        Form {
+        PaperForm {
             Section {
                 Text("Keep only entries you added yourself. Leave everything off to start empty.")
-                Text("The previous app mixed your edits with sample data. A recovery copy and attached files will stay on this device.").font(.footnote).foregroundStyle(.secondary)
+                Text("The previous app mixed your edits with sample data. A recovery copy and attached files will stay on this device.").font(.footnote).foregroundStyle(Ink.muted)
             }
-            Section("Account balances to keep") {
+            Section(caps: "Account balances to keep") {
                 ForEach(store.ledger.accounts) { account in
                     Toggle("\(account.name) · \(Money.format(account.available))", isOn: selected(account.id, in: $selection.accounts))
                 }
-                Text("An account needed by a kept expense will remain with a zero balance unless you select its balance here.").font(.footnote).foregroundStyle(.secondary)
+                Text("An account needed by a kept expense will remain with a zero balance unless you select its balance here.").font(.footnote).foregroundStyle(Ink.muted)
             }
-            Section("Expenses to keep") {
+            Section(caps: "Expenses to keep") {
                 ForEach(store.ledger.expenses.sorted { $0.date > $1.date }) { expense in
                     Toggle(isOn: selected(expense.id, in: $selection.expenses)) {
                         VStack(alignment: .leading) {
                             Text("\(expense.merchant) · \(Money.format(expense.amount))")
-                            Text(expense.date.formatted(date: .abbreviated, time: .omitted)).font(.caption).foregroundStyle(.secondary)
+                            Text(expense.date.formatted(date: .abbreviated, time: .omitted)).font(.caption).foregroundStyle(Ink.muted)
                         }
                     }
                 }
             }
-            Section("Groceries and prices to keep") {
+            Section(caps: "Groceries and prices to keep") {
                 ForEach(store.ledger.groceries) { item in
                     Toggle("\(item.name) · \(item.observations.count) prices", isOn: selected(item.id, in: $selection.groceries))
                 }
             }
-            Section("Recurring payments to keep") {
+            Section(caps: "Recurring payments to keep") {
                 ForEach(store.ledger.recurring) { bill in
                     Toggle("\(bill.name) · \(Money.format(bill.amount))", isOn: selected(bill.id, in: $selection.recurring))
                 }

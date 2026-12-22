@@ -7,22 +7,17 @@ struct ProfileIdentityHeader: View {
     @Environment(AccountAuth.self) private var auth
     var body: some View {
         HStack(spacing: 16) {
-            // Keep the reference's generous photo inside the existing card bounds.
-            Color.clear.frame(width: 64, height: 64)
-                .overlay {
-                    ProfileAvatar(size: 92)
-                        .frame(width: 96).clipped().allowsHitTesting(false)
-                }.accessibilityHidden(true)
+            ProfileAvatar(size: 64).allowsHitTesting(false).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 6) {
                 Text(store.ledger.profileName ?? auth.profile?.displayName ?? "Your profile")
-                    .font(.system(.title2, design: .serif).weight(.semibold)).foregroundStyle(Ink.green)
+                    .font(.title3.weight(.semibold)).foregroundStyle(Ink.heading)
                     .lineLimit(2).accessibilityIdentifier("profile-display-name")
                 if let date = auth.profile?.memberSince {
-                    Text("Member since \(date.formatted(.dateTime.year()))").font(.subheadline).foregroundStyle(.secondary)
+                    Text("Member since \(date.formatted(.dateTime.year()))").font(.subheadline).foregroundStyle(Ink.muted)
                         .accessibilityIdentifier("profile-member-since")
                 } else {
                     Text(auth.profileLoading ? "Member since …" : "Member since unavailable")
-                        .font(.subheadline).foregroundStyle(.secondary)
+                        .font(.subheadline).foregroundStyle(Ink.muted)
                 }
             }
             Spacer(minLength: 0)
@@ -35,7 +30,7 @@ struct ProfileIdentityHeader: View {
 struct ProfileSettingsView: View {
     @Environment(AccountAuth.self) private var auth
     var body: some View {
-        Form {
+        PaperForm {
             Section { ProfileIdentityHeader().listRowInsets(EdgeInsets()) }
             Section {
                 NavigationLink { ProfilePhotoView() } label: { Label("Change Profile Photo", systemImage: "person.crop.square") }
@@ -56,9 +51,9 @@ private struct ProfileNameView: View {
     @State private var name = ""
     private var cleaned: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
     var body: some View {
-        Form {
+        PaperForm {
             Section {
-                TextField("Your name", text: $name).textContentType(.name).textInputAutocapitalization(.words)
+                TextField("Your name", text: $name, prompt: .hint("Your name")).textContentType(.name).textInputAutocapitalization(.words)
                     .submitLabel(.done).accessibilityIdentifier("profile-name-field")
             } footer: { Text("The name shown on your Money App profile.") }
         }.paperForm().navigationTitle("Edit name").navigationBarTitleDisplayMode(.inline)
@@ -80,7 +75,7 @@ struct ProfileAvatar: View {
             if let image {
                 Image(uiImage: image).resizable().scaledToFill().frame(width: size, height: size)
                     .mask { Image(systemName: "seal.fill").resizable().scaledToFit() }
-            } else { Image(systemName: "seal").resizable().scaledToFit().foregroundStyle(Ink.green).frame(width: size, height: size) }
+            } else { BlankAvatar(size: size / 1.15) }
         }.frame(width: size, height: size).accessibilityHidden(true)
             .task(id: store.ledger.profilePhoto?.croppedImage) {
                 image = store.ledger.profilePhoto.flatMap { UIImage(contentsOfFile: store.attachmentURL($0.croppedImage).path) }
@@ -106,11 +101,11 @@ struct ProfilePhotoView: View {
     @State private var message: String?
     @State private var loading = false
     var body: some View {
-        Form {
+        PaperForm {
             Section {
                 HStack { Spacer(); ProfileAvatar(size: 128); Spacer() }.padding(.vertical, 16)
                 Text("Your photo fits inside the tender logo. Zoom and drag to choose what appears.")
-                    .font(.footnote).foregroundStyle(.secondary)
+                    .font(.footnote).foregroundStyle(Ink.muted)
             }
             Section {
                 PhotosPicker(selection: $selectedPhoto, matching: .images) { Label("Choose from Photos", systemImage: "photo.on.rectangle") }
@@ -119,7 +114,7 @@ struct ProfilePhotoView: View {
                     Button("Take Photo", systemImage: "camera") { camera = true }.accessibilityIdentifier("profile-take-photo")
                 }
                 Button("Choose Image File", systemImage: "folder") { importing = true }.disabled(loading)
-                if loading { Label("Opening photo…", systemImage: "photo").foregroundStyle(.secondary) }
+                if loading { Label("Opening photo…", systemImage: "photo").foregroundStyle(Ink.muted) }
             }
             if store.ledger.profilePhoto != nil {
                 Section {
@@ -223,7 +218,7 @@ private struct ProfilePhotoCropEditor: View {
                     Button { setZoom(crop.zoom + 0.25) } label: { Image(systemName: "plus.magnifyingglass").frame(width: 44, height: 44) }
                         .accessibilityLabel("Zoom in").accessibilityIdentifier("profile-zoom-in")
                 }
-                Text("\(Int(crop.zoom * 100))% zoom").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                Text("\(Int(crop.zoom * 100))% zoom").font(.caption.monospacedDigit()).foregroundStyle(Ink.muted)
                     .accessibilityIdentifier("profile-zoom-value")
                 HStack(spacing: 16) {
                     Button("Rotate", systemImage: "rotate.right") {
@@ -233,7 +228,7 @@ private struct ProfilePhotoCropEditor: View {
                     Button("Reset crop", systemImage: "arrow.counterclockwise") { crop = ProfilePhotoCrop(); dragOrigin = nil; zoomOrigin = nil }
                         .frame(minHeight: 44).accessibilityIdentifier("profile-reset-crop")
                 }.buttonStyle(.bordered)
-                Text("Only the area inside the logo will be visible.").font(.footnote).foregroundStyle(.secondary)
+                Text("Only the area inside the logo will be visible.").font(.footnote).foregroundStyle(Ink.muted)
             }.padding(24).frame(maxWidth: 500).frame(maxWidth: .infinity)
         }.scrollIndicators(.hidden).background(Ink.paper.ignoresSafeArea()).paperNavigationRule().navigationTitle("Adjust photo")
             .toolbar {

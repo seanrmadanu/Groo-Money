@@ -4,8 +4,7 @@ import SwiftUI
 struct LedgerLoadingView: View {
     var body: some View {
         ZStack {
-            Ink.paper.ignoresSafeArea()
-            Engraving().ignoresSafeArea().accessibilityHidden(true)
+            WelcomeGlow()
             VStack(spacing: 22) {
                 Image(systemName: "leaf.circle")
                     .font(.system(size: 52, weight: .ultraLight)).accessibilityHidden(true)
@@ -15,8 +14,6 @@ struct LedgerLoadingView: View {
                     .accessibilityIdentifier("loading-balances")
             }
             .padding(32)
-            .background(Ink.paper.opacity(0.96), in: RoundedRectangle(cornerRadius: 28))
-            .overlay(RoundedRectangle(cornerRadius: 28).stroke(Ink.line, lineWidth: 0.7))
             .padding(24)
         }
         .foregroundStyle(Ink.green)

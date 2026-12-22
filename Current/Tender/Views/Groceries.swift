@@ -14,6 +14,7 @@ struct GroceryView: View {
     @State private var adding = false
     @State private var importingReceipt = false
     @State private var quickName = ""
+    @Environment(\.settingsShortcut) private var settingsShortcut
     private var items: [GroceryItem] { items(on: selectedDate) }
     private func items(on selectedDate: Date) -> [GroceryItem] {
         let calendar = Calendar.current
@@ -43,23 +44,34 @@ struct GroceryView: View {
                 }
             }
             dayStrip
-            HStack {
-                TextField("Quick add, e.g. Bread", text: $quickName)
+            HStack(spacing: 10) {
+                TextField("Quick add, e.g. Bread", text: $quickName, prompt: Text("Quick add, e.g. Bread").foregroundStyle(Ink.muted))
                     .submitLabel(.done).onSubmit(quickAdd)
-                Button(action: quickAdd) {
-                    Image(systemName: "plus.circle.fill").font(.title2).frame(width: 44, height: 44)
-                }.disabled(quickName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .padding(.horizontal, 14).frame(minHeight: 46)
+                    .background(Ink.card, in: RoundedRectangle(cornerRadius: 16))
+                    .overlay { RoundedRectangle(cornerRadius: 16).strokeBorder(Ink.line).allowsHitTesting(false) }
+                Button(action: quickAdd) { AddGlyph(size: 46) }
+                    .buttonStyle(.plain).disabled(quickName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     .accessibilityLabel("Add item")
-            }.padding(.leading, 15).padding(4).background(Ink.card, in: Capsule())
-                .overlay { Capsule().stroke(Ink.rule).allowsHitTesting(false) }
-            PaperCard(spacing: 9) {
-                AmountRow(label: "Planned total", amount: estimate)
-                let done = groceries.filter { $0.checked || $0.purchasedAt != nil }.count
-                Text("\(done) of \(groceries.count) checked off").font(.subheadline).foregroundStyle(Ink.muted)
-                ProgressView(value: Double(done), total: Double(max(1, groceries.count))).tint(.green)
-                Button("Upload receipt", systemImage: "receipt") { importingReceipt = true }
-                    .disabled(Calendar.current.startOfDay(for: selectedDate) > Date())
             }
+            let done = groceries.filter { $0.checked || $0.purchasedAt != nil }.count
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(spacing: 12) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Planned total").font(.subheadline.weight(.medium)).foregroundStyle(Tone.soft)
+                        MoneyText(amount: estimate).font(.title.bold()).tracking(-0.7).lineLimit(1).minimumScaleFactor(0.6)
+                        Text("\(done) of \(groceries.count) checked off").font(.subheadline).foregroundStyle(Tone.soft)
+                    }.frame(maxWidth: .infinity, alignment: .leading)
+                    ToneRing(fraction: Double(done) / Double(max(1, groceries.count)), line: 5) {
+                        Text("\(done)/\(groceries.count)").font(.caption.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.5).padding(8)
+                            .dynamicTypeSize(...DynamicTypeSize.xLarge)
+                    }.frame(width: 48, height: 48).accessibilityHidden(true)
+                }
+                Button { importingReceipt = true } label: {
+                    Label("Upload receipt", systemImage: "receipt").font(.subheadline.weight(.semibold)).frame(minHeight: 44).contentShape(Rectangle())
+                }.buttonStyle(.plain).disabled(Calendar.current.startOfDay(for: selectedDate) > Date())
+            }.foregroundStyle(Tone.ink).padding(.horizontal, 16).padding(.top, 14).padding(.bottom, 8)
+                .frame(maxWidth: .infinity, alignment: .leading).toneCard(Tone.grocery)
             if groceries.isEmpty {
                 EmptyNote(symbol: "basket", title: "Nothing planned for this day.", message: "Add an item, scan a shelf label or dictate a shopping plan.")
             } else {
@@ -70,9 +82,8 @@ struct GroceryView: View {
             }
         }.paperTitle("Groceries")
             .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("Add grocery item", systemImage: "plus") { adding = true }
-                }
+                SettingsToolbarButton(shortcut: settingsShortcut)
+                AddToolbarButton(name: "Add grocery item") { adding = true }
             }
             .pullToRefresh(.planning)
             .paperPeriodSwipe(changeDay)
@@ -96,16 +107,18 @@ struct GroceryView: View {
                 let count = items(on: date).count
                 Button { selectedDate = date } label: {
                     VStack(spacing: 5) {
-                        Text(date, format: .dateTime.weekday(.short)).font(.caption2.bold())
+                        Text(date, format: .dateTime.weekday(.short)).font(.caption2.weight(.medium)).foregroundStyle(offset == 0 ? Tone.soft : Ink.muted)
                         Text(date, format: .dateTime.day()).font(.headline)
-                        Circle().fill(Ink.green).frame(width: 5, height: 5).opacity(count > 0 ? 1 : 0)
-                    }.frame(maxWidth: .infinity).padding(.vertical, 9)
-                        .background(offset == 0 ? Ink.accent.opacity(0.3) : .clear, in: Capsule())
+                        Circle().fill(offset == 0 ? Tone.ink : Ink.accent).frame(width: 5, height: 5).opacity(count > 0 ? 1 : 0)
+                    }.foregroundStyle(offset == 0 ? Tone.ink : Ink.heading)
+                        .lineLimit(1).minimumScaleFactor(0.5)
+                        .frame(maxWidth: .infinity, minHeight: 56)
+                        .background(offset == 0 ? Tone.grocery : .clear, in: RoundedRectangle(cornerRadius: 14))
                         .contentShape(Rectangle())
                 }.buttonStyle(.plain).accessibilityValue("\(count) items")
                     .accessibilityAddTraits(offset == 0 ? .isSelected : [])
             }
-        }.padding(4).background(Ink.card, in: RoundedRectangle(cornerRadius: 20))
+        }
     }
 
     private func groceryRow(_ grocery: GroceryItem) -> some View {
@@ -135,10 +148,10 @@ struct GroceryView: View {
                     if !grocery.canToggleChecklist { CategoryIcon(symbol: symbol) }
                     VStack(alignment: .leading, spacing: 4) {
                         HStack { Text(grocery.name).font(.headline); AssistantBadge(origin: grocery.assistantOrigin, edited: grocery.assistantLastEdit) }
-                        Text("\(grocery.quantity) × \(grocery.unit) · \(status)").font(.caption)
-                        if grocery.bankPurchaseID != nil { Label("Transaction linked", systemImage: "link").font(.caption).foregroundStyle(Ink.muted) }
-                        if let shop = grocery.storeName, !shop.isEmpty { Text(shop).font(.caption) }
-                        if let planned = grocery.plannedAt, !purchased { Text(planned.formatted(date: .omitted, time: .shortened)).font(.caption) }
+                        Text("\(grocery.quantity) × \(grocery.unit) · \(status)").font(.subheadline).foregroundStyle(Ink.muted)
+                        if grocery.bankPurchaseID != nil { Label("Transaction linked", systemImage: "link").font(.caption).foregroundStyle(Ink.accent) }
+                        if let shop = grocery.storeName, !shop.isEmpty { Text(shop).font(.caption).foregroundStyle(Ink.muted) }
+                        if let planned = grocery.plannedAt, !purchased { Text(planned.formatted(date: .omitted, time: .shortened)).font(.caption).foregroundStyle(Ink.muted) }
                     }
                     Spacer()
                     if let expense = store.ledger.expenses.first(where: { $0.id == grocery.expenseID }) { Text(Money.format(expense.amount)).monospacedDigit() }
@@ -165,7 +178,7 @@ private struct GroceryReceiptImport: View {
     @State private var message: String?
 
     var body: some View {
-        Form {
+        PaperForm {
             Section {
                 PhotosPicker(selection: $photo, matching: .images) {
                     Label("Choose receipt photo", systemImage: "photo")
@@ -183,7 +196,7 @@ private struct GroceryReceiptImport: View {
                 Section {
                     ForEach($lines) { $line in
                         HStack {
-                            TextField("Item name", text: $line.name)
+                            TextField("Item name", text: $line.name, prompt: .hint("Item name"))
                                 .accessibilityLabel("Receipt item name")
                             Text("\(line.quantity) ×  \(Money.format(line.total))")
                                 .font(.caption).foregroundStyle(Ink.muted)
@@ -334,10 +347,10 @@ struct GroceryForm: View {
         (!remind || plannedAt.addingTimeInterval(-3600) > Date())
     }
     var body: some View {
-        Form {
+        PaperForm {
             Section {
                 HStack(alignment: .top) {
-                    TextField("Item name", text: $name, axis: .vertical)
+                    TextField("Item name", text: $name, prompt: .hint("Item name"), axis: .vertical)
                         .lineLimit(2...3).focused($inputFocused).frame(minHeight: 48)
                     Button {
                         inputFocused = false
@@ -450,9 +463,9 @@ struct GroceryDetail: View {
     private var hasDraft: Bool { !price.isEmpty || !shop.isEmpty || imageData != nil }
     private var item: GroceryItem? { store.ledger.groceries.first { $0.id == itemID } }
     var body: some View {
-        Form {
+        PaperForm {
             if let item {
-                Section("Shopping plan") {
+                Section(caps: "Shopping plan") {
                     if let date = item.purchasedAt { Text("Purchased \(date.formatted(date: .abbreviated, time: .shortened))") }
                     else {
                         Button("Edit Shopping Plan") { editingPlan = true }
@@ -464,7 +477,7 @@ struct GroceryDetail: View {
                     }
                     if let shop = item.storeName, !shop.isEmpty { LabeledContent("Store", value: shop) }
                 }
-                Section("Bank transaction") {
+                Section(caps: "Bank transaction") {
                     if let bankID = item.bankPurchaseID {
                         if let transaction = store.ledger.groceryBankPurchase(id: bankID) {
                             Label(transaction.merchant, systemImage: "link")
@@ -481,7 +494,7 @@ struct GroceryDetail: View {
                             .accessibilityIdentifier("link-grocery-bank-transaction")
                     }
                 }.paperListRows()
-                Section("Estimate") { LabeledContent("Per \(item.unit)", value: item.estimatedUnitPrice.map { Money.format($0) } ?? "No prices yet"); Stepper("Quantity: \(item.quantity)", value: Binding(get: { self.item?.quantity ?? 1 }, set: { value in _ = store.update { ledger in if let i = ledger.groceries.firstIndex(where: { $0.id == itemID }) { ledger.groceries[i].quantity = value } } }), in: 1...99) }
+                Section(caps: "Estimate") { LabeledContent("Per \(item.unit)", value: item.estimatedUnitPrice.map { Money.format($0) } ?? "No prices yet"); Stepper("Quantity: \(item.quantity)", value: Binding(get: { self.item?.quantity ?? 1 }, set: { value in _ = store.update { ledger in if let i = ledger.groceries.firstIndex(where: { $0.id == itemID }) { ledger.groceries[i].quantity = value } } }), in: 1...99) }
                 Section {
                     TenderField("Store (optional)", text: $shop).focused($inputFocused)
                     TenderField("Price per \(item.unit) (USD)", text: $price, numeric: true).focused($inputFocused)
@@ -493,12 +506,12 @@ struct GroceryDetail: View {
                     if !price.isEmpty && (Money.cents(price) ?? 0) <= 0 { Text("Enter a price greater than zero, like 3.49, with up to two decimal places.").font(.caption).foregroundStyle(Ink.warning) }
                     Button("Save Price Observation") { save() }.disabled((Money.cents(price) ?? 0) <= 0 || reading)
                     if savedPrice { Label("Price saved", systemImage: "checkmark.circle.fill").foregroundStyle(Ink.green).accessibilityIdentifier("grocery-price-saved") }
-                } header: { Text("Collect a price") } footer: { Text("Enter the price per unit to save. Store and photo are optional. Review any photo text before entering a price; OCR can misread shelf labels.") }
-                Section("Price history") {
+                } header: { SectionTitle("Collect a price") } footer: { Text("Enter the price per unit to save. Store and photo are optional. Review any photo text before entering a price; OCR can misread shelf labels.") }
+                Section(caps: "Price history") {
                     ForEach(item.observations.sorted { $0.date > $1.date }) { observation in
                         VStack(alignment: .leading, spacing: 6) {
                             LabeledContent(observation.store.isEmpty ? "Store not specified" : observation.store, value: Money.format(observation.price))
-                            Text(observation.date.formatted(date: .abbreviated, time: .omitted)).font(.caption).foregroundStyle(.secondary)
+                            Text(observation.date.formatted(date: .abbreviated, time: .omitted)).font(.caption).foregroundStyle(Ink.muted)
                             if let file = observation.photo { Button("View Price Photo") { let url = store.attachmentURL(file); if FileManager.default.fileExists(atPath: url.path) { preview = url } else { store.error = "This price photo isn’t on this device. Restore a complete backup containing this photo." } } }
                         }
                     }

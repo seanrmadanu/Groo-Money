@@ -18,7 +18,7 @@ struct AIConnectionsView: View {
         return parsed.range(of: "^[a-fA-F0-9]{64}$", options: .regularExpression) == nil ? nil : parsed.lowercased()
     }
     var body: some View {
-        Form {
+        PaperForm {
             #if DEBUG
             if ProcessInfo.processInfo.arguments.contains("--ui-testing") && ProcessInfo.processInfo.arguments.contains("--ai-connections-test") && store.cloudState.enabled {
                 Button("Add synthetic ChatGPT purchase") { Task { try? AIConnectionsFixture.addPurchase(); await store.synchronizeCloud() } }.accessibilityIdentifier("ai-fixture-purchase")
@@ -49,7 +49,7 @@ struct AIConnectionsView: View {
                 }
             } footer: { Text("Enabling shares this account’s ledger—including balances, purchases, budgets and notes—with Money App’s cloud service. Receipt and profile-photo files stay on this phone. Each AI gets access only after you approve its connection. You can disconnect access here at any time.") }
             if store.cloudConflict != nil {
-                Section("Sync needs review") {
+                Section(caps: "Sync needs review") {
                     Text("The phone and cloud contain conflicting edits. Recovery copies of both will be kept before you choose a version.")
                     LabeledContent("Phone purchases", value: String(store.ledger.expenses.count))
                     LabeledContent("Cloud purchases", value: String(store.cloudConflict?.ledger?.expenses.count ?? 0))
@@ -57,7 +57,7 @@ struct AIConnectionsView: View {
                     Button("Use cloud version") { conflictChoice = false }
                 }
             }
-            Section("Connect your assistant") {
+            Section(caps: "Connect your assistant") {
                 ForEach([AssistantProvider.chatgpt, .claude], id: \.self) { provider in
                     HStack { AssistantMark(provider: provider, size: 24); Text(provider.name); Spacer(); Text(connections.contains { $0.provider == provider } ? "Connected" : "Not connected").font(.caption).foregroundStyle(Ink.muted) }
                 }
@@ -65,12 +65,12 @@ struct AIConnectionsView: View {
                 Text(AIConnectionsClient.server + "/mcp").font(.caption.monospaced()).textSelection(.enabled)
                 Button("Copy server address", systemImage: "doc.on.doc") { UIPasteboard.general.string = AIConnectionsClient.server + "/mcp" }
                 Text("Their sign-in window gives you a connection code. On iPhone, Open Money App fills it automatically. From a computer, paste the code here.").font(.footnote)
-                TextField("Connection code", text: $code).textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.asciiCapable).accessibilityIdentifier("ai-connection-code")
+                TextField("Connection code", text: $code, prompt: .hint("Connection code")).textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.asciiCapable).accessibilityIdentifier("ai-connection-code")
                 Button("Review connection") { Task { await openCode() } }.disabled(validCode == nil || !store.canConnectAI || checking)
                 if let message { Text(message).font(.footnote).foregroundStyle(Ink.warning) }
             }
             if !connections.isEmpty {
-                Section("Connected access") {
+                Section(caps: "Connected access") {
                     ForEach(connections) { connection in
                         HStack {
                             AssistantMark(provider: connection.provider); Text(connection.provider.name); Spacer()
@@ -83,7 +83,7 @@ struct AIConnectionsView: View {
                 }
             }
             if !store.cloudState.events.isEmpty {
-                Section("Recent AI changes") {
+                Section(caps: "Recent AI changes") {
                     ForEach(store.cloudState.events.suffix(20).reversed()) { event in
                         HStack(alignment: .top) { AssistantMark(provider: event.provider); VStack(alignment: .leading) { Text(event.title); Text(event.createdAt.formatted(date: .abbreviated, time: .shortened)).font(.caption).foregroundStyle(Ink.muted) } }
                     }
@@ -136,7 +136,7 @@ private struct AIConnectionApproval: View {
     @State private var approved = false
     @State private var error: String?
     var body: some View {
-        Form {
+        PaperForm {
             Section {
                 Label { Text(request.clientName).font(.headline) } icon: { AssistantMark(provider: request.provider, size: 28) }
                 LabeledContent("Return address", value: request.redirectHost)

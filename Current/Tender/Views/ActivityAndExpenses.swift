@@ -120,9 +120,9 @@ struct ExpenseForm: View {
     @State private var readError: String?
     private var valid: Bool { !merchant.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && (Money.cents(amount) ?? 0) > 0 && category != nil && (cash || account != nil) && !reading }
     var body: some View {
-        Form {
+        PaperForm {
 
-            Section("Expense") {
+            Section(caps: "Expense") {
                 TenderField("Merchant or description", text: $merchant)
                 TenderField("Amount (USD)", text: $amount, numeric: true)
                 Picker("Category", selection: $category) { Text("Choose").tag(UUID?.none); ForEach(store.ledger.categories) { Text($0.name).tag(Optional($0.id)) } }
@@ -161,7 +161,7 @@ struct ExpenseForm: View {
                 if reading { ProgressView("Reading bill on device…") }
                 if attachment != nil { Label("Bill attached (\(attachmentExt.uppercased()))", systemImage: "checkmark.circle"); Button("Remove Attachment", role: .destructive) { attachment = nil; receipt = ReceiptDetails(); hasReceipt = false } }
                 if let readError { Text(readError).foregroundStyle(Ink.warning) }
-            } header: { Text("Paper trail") } footer: { Text("The system photo picker shares only images you select. Photos prefill recognized details for review. Check the total, date and payment method before saving. The receipt image is retained; PDFs are retained as attachments. Recognition runs on device.") }
+            } header: { SectionTitle("Paper trail") } footer: { Text("The system photo picker shares only images you select. Photos prefill recognized details for review. Check the total, date and payment method before saving. The receipt image is retained; PDFs are retained as attachments. Recognition runs on device.") }
         }.paperForm().navigationTitle("Add manual expense").navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }; ToolbarItem(placement: .confirmationAction) { Button("Save") { save() }.disabled(!valid) } }
             .onAppear { guard !initialized else { return }; initialized = true; fixedExpense = initialFixedExpenseID; amount = initialAmount; merchant = initialMerchant; category = initialCategory; account = initialAccount ?? store.ledger.activeAccounts.first(where: { $0.isCash != true })?.id; cash = store.ledger.activeAccounts.first(where: { $0.id == initialAccount })?.isCash == true; cashAccount = cash ? initialAccount : store.ledger.activeAccounts.first(where: { $0.isCash == true })?.id; deductFromBalance = cash || store.ledger.activeAccounts.first(where: { $0.id == account })?.bankAccountKey == nil }
@@ -239,13 +239,13 @@ struct ExpenseDetail: View {
     @State private var preview: URL?
     @State private var deleting = false
     var body: some View {
-        Form {
+        PaperForm {
             Section {
                 LabeledContent("Merchant", value: currentExpense.merchant); LabeledContent("Amount", value: Money.format(currentExpense.amount)); LabeledContent("Date", value: currentExpense.date.formatted(date: .abbreviated, time: .omitted)); LabeledContent("Account", value: store.ledger.accounts.first { $0.id == currentExpense.accountID }?.name ?? "Unknown")
                 AssistantBadge(origin: currentExpense.assistantOrigin, edited: currentExpense.assistantLastEdit, compact: false)
                 if currentExpense.importedFromBank != true { Button("Edit Purchase", systemImage: "pencil") { editingPurchase = true }.accessibilityIdentifier("edit-manual-purchase") }
             }
-            Section("Category") {
+            Section(caps: "Category") {
                 Picker("Envelope", selection: $category) { ForEach(store.ledger.categories) { Text($0.name).tag(Optional($0.id)) } }
                 if !store.ledger.fixedExpenses(at: expense.date).isEmpty || fixedExpense != nil { FixedExpensePicker(selection: $fixedExpense, date: expense.date) }
                 Button("Save Category") {
@@ -266,8 +266,8 @@ struct ExpenseDetail: View {
                 Text("Fixed-expense payments reduce that month's reserve and do not consume an envelope allocation. All purchases remain in Activity.").font(.caption)
             }
             if let receipt = expense.receipt { ReceiptSummary(details: .constant(receipt), editable: false) }
-            if !currentExpense.note.isEmpty { Section("Notes & extracted text") { Text(currentExpense.note).textSelection(.enabled) } }
-            if let attachment = expense.attachment { Section("Bill") { Button("View Attached Bill") {
+            if !currentExpense.note.isEmpty { Section(caps: "Notes & extracted text") { Text(currentExpense.note).textSelection(.enabled) } }
+            if let attachment = expense.attachment { Section(caps: "Bill") { Button("View Attached Bill") {
                 let url = store.attachmentURL(attachment)
                 if FileManager.default.fileExists(atPath: url.path) { preview = url } else { store.error = "This bill image isn’t on this device. Restore a complete backup that includes this attachment. Ledger-only exports do not include images." }
             } } }
@@ -298,13 +298,13 @@ struct ManualExpenseEditor: View {
     @State private var category: UUID?
     @State private var note = ""
     var body: some View {
-        Form {
+        PaperForm {
             Section {
                 TenderField("Merchant", text: $merchant).accessibilityIdentifier("edit-expense-merchant")
                 TenderField("Amount (USD)", text: $amount, numeric: true).accessibilityIdentifier("edit-expense-amount")
                 DatePicker("Date", selection: $date, in: ...Date(), displayedComponents: .date)
                 Picker("Envelope", selection: $category) { ForEach(store.ledger.categories) { Text($0.name).tag(Optional($0.id)) } }
-                TextField("Notes", text: $note, axis: .vertical).lineLimit(3...8)
+                TextField("Notes", text: $note, prompt: .hint("Notes"), axis: .vertical).lineLimit(3...8)
             } footer: { Text("Changing the amount adjusts the account balance only if this purchase was deducted from its current snapshot. Otherwise it corrects the history without charging it again. Receipts and source attribution are kept.") }
         }.paperForm().navigationTitle("Edit Purchase").navigationBarTitleDisplayMode(.inline)
             .onAppear { merchant = original.merchant; amount = Money.input(original.amount); date = original.date; category = original.categoryID; note = original.note }
@@ -336,7 +336,7 @@ struct ReceiptSummary: View {
     var editable = true
     @State private var editing: ReceiptLine?
     var body: some View {
-        Section("Recognized receipt · review") {
+        Section(caps: "Recognized receipt · review") {
             if editable {
                 TenderField("Payment details (type and last four only)", text: Binding(get: { details.payment ?? "" }, set: { details.payment = $0 }))
             } else if let payment = details.payment { LabeledContent("Payment", value: payment) }
@@ -346,7 +346,7 @@ struct ReceiptSummary: View {
                     HStack { Text("\(item.quantity) × \(item.name)"); Spacer(); Text(Money.format(item.total)).monospacedDigit(); if editable { Image(systemName: "pencil") } }
                 }.buttonStyle(.plain)
             }
-            Text("OCR may miss items, quantities, discounts or tax. Tap an item to correct it before saving. The expense total above is the amount recorded; line items are a reference, not a second deduction.").font(.footnote).foregroundStyle(.secondary)
+            Text("OCR may miss items, quantities, discounts or tax. Tap an item to correct it before saving. The expense total above is the amount recorded; line items are a reference, not a second deduction.").font(.footnote).foregroundStyle(Ink.muted)
         }.sheet(item: $editing) { line in
             NavigationStack { ReceiptLineEditor(line: line) { replacement in
                 if let index = details.items.firstIndex(where: { $0.id == replacement.id }) { details.items[index] = replacement }
@@ -362,7 +362,7 @@ struct ReceiptLineEditor: View {
     @State private var price = ""
     @State private var quantity = 1
     var body: some View {
-        Form {
+        PaperForm {
             TenderField("Item", text: $name)
             Stepper("Quantity: \(quantity)", value: $quantity, in: 1...999)
             TenderField("Line total (USD)", text: $price, numeric: true)

@@ -125,7 +125,7 @@ struct BankActivityView: View {
             }
             .sheet(isPresented: $customDates) {
                 NavigationStack {
-                    Form {
+                    PaperForm {
                         DatePicker("From", selection: $draftStart, in: ...draftEnd, displayedComponents: .date)
                         DatePicker("To", selection: $draftEnd, in: draftStart...Date(), displayedComponents: .date)
                     }.paperForm().navigationTitle("Transaction dates")
@@ -219,7 +219,7 @@ struct ReviewBankPurchase: View {
             if let transaction = currentTransaction {
                 purchaseForm(transaction)
             } else {
-                Form { Text("This transaction is no longer available in the saved bank activity.") }.paperForm()
+                PaperForm { Text("This transaction is no longer available in the saved bank activity.") }.paperForm()
             }
         }.paperTitle("Review Purchase").toolbar { Button("Done") { dismiss() } }
             .pullToRefresh(.accounts)
@@ -231,7 +231,7 @@ struct ReviewBankPurchase: View {
             $0.accountID == account?.id && $0.bankTransactionID == nil && $0.amount == transaction.amountCents &&
                 abs($0.date.timeIntervalSince(transaction.purchaseDate ?? .distantPast)) < 4 * 86400
         }
-        return Form {
+        return PaperForm {
             Section {
                 if let account {
                     Label(account.name, systemImage: "creditcard").font(.headline)
@@ -240,7 +240,7 @@ struct ReviewBankPurchase: View {
                 BankActivityRow(transaction: transaction)
             }.paperListRows()
             if store.ledger.groceryBankPurchase(id: transaction.id) != nil {
-                Section("Shopping plan") {
+                Section(caps: "Shopping plan") {
                     ForEach(store.ledger.groceries.filter { $0.bankPurchaseID == transaction.id }) { item in
                         Label(item.name, systemImage: "link")
                     }
@@ -286,7 +286,7 @@ struct ReviewBankPurchase: View {
                             if let index = ledger.expenses.firstIndex(where: { $0.bankTransactionID == transaction.id }) { ledger.expenses[index].fixedExpenseID = fixedExpense }
                         }) { dismiss() }
                     }.disabled(category == nil)
-                } header: { Text("Review") } footer: { Text("No balance deduction. Bank-created expenses follow later bank corrections; matched manual receipts retain your entered values.") }
+                } header: { SectionTitle("Review") } footer: { Text("No balance deduction. Bank-created expenses follow later bank corrections; matched manual receipts retain your entered values.") }
             }
         }.paperForm()
             .onAppear {
@@ -329,8 +329,8 @@ struct BankTransactionDetailsEditor: View {
     @State private var savedNote = ""
     private var currentID: String { store.ledger.currentBankTransactionID(transactionID) }
     var body: some View {
-        Section("Notes") {
-            TextField("Add details about this transaction", text: $note, axis: .vertical)
+        Section(caps: "Notes") {
+            TextField("Add details about this transaction", text: $note, prompt: .hint("Add details about this transaction"), axis: .vertical)
                 .lineLimit(3...8).accessibilityIdentifier("bank-transaction-note")
             Button("Save Note") {
                 if persist(files: files) { savedNote = note; message = "Note saved." }
@@ -361,7 +361,7 @@ struct BankTransactionDetailsEditor: View {
                 .disabled(loading || files.count >= 20)
             if loading { ProgressView("Saving receipt…") }
             if let message { Text(message).font(.footnote) }
-        } header: { Text("Receipts") } footer: {
+        } header: { SectionTitle("Receipts") } footer: {
             Text("The system photo picker shares only images you select. Receipts save to this transaction without creating an expense or changing your balance. Up to 20 receipts, 20 MB each.")
         }
         .onChange(of: photo) { _, item in

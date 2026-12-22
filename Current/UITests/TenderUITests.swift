@@ -28,6 +28,18 @@ final class TenderUITests: XCTestCase {
     private func tap(_ element: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
         reveal(element, file: file, line: line); element.tap()
     }
+    /// Scrolls a row clear of the floating bottom bar before tapping it, as a person would.
+    private func tapAboveDock(_ element: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
+        reveal(element, file: file, line: line)
+        var drags = 0
+        while element.frame.maxY > app.buttons["open-voice"].frame.minY - 8 && drags < 8 {
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.88, dy: 0.5))
+                .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.88, dy: 0.35)), withVelocity: .slow, thenHoldForDuration: 0.1)
+            drags += 1
+        }
+        XCTAssertLessThan(element.frame.maxY, app.buttons["open-voice"].frame.minY, "Still behind the bottom bar", file: file, line: line)
+        element.tap()
+    }
     private func openNovaMessages() {
         tap(app.buttons["open-voice"])
         XCTAssertTrue(app.staticTexts["nova-status"].waitForExistence(timeout: 5))
@@ -276,8 +288,6 @@ final class TenderUITests: XCTestCase {
         XCTAssertFalse(app.navigationBars["Nova"].exists)
         XCTAssertFalse(dock.exists)
         XCTAssertTrue(app.navigationBars["Budgets"].exists)
-        tap(app.buttons["Mute replies"])
-        XCTAssertTrue(app.buttons["Unmute replies"].exists)
         XCTAssertTrue(app.buttons["nova-capture-toggle"].exists)
         XCTAssertTrue(app.buttons["nova-message-toggle"].exists)
         XCTAssertTrue(app.buttons["nova-close"].exists)
@@ -285,8 +295,14 @@ final class TenderUITests: XCTestCase {
         tap(app.buttons["nova-message-toggle"])
         XCTAssertTrue(app.navigationBars["Nova"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.descendants(matching: .any)["voice-transcript"].exists)
-        tap(app.buttons["nova-close"])
+        // Muting lives on the chat page and the reply card; the bar itself has only Nova, Message and Close.
+        tap(app.buttons["Mute replies"])
+        XCTAssertTrue(app.buttons["Unmute replies"].exists)
+        // Closing the chat page returns to the app with Nova still on.
+        tap(app.buttons["nova-chat-close"])
         XCTAssertTrue(app.navigationBars["Budgets"].waitForExistence(timeout: 5))
+        XCTAssertFalse(dock.exists)
+        tap(app.buttons["nova-close"])
         XCTAssertTrue(dock.buttons["Budgets"].isSelected)
         XCTAssertFalse(app.buttons["nova-close"].exists)
     }
@@ -318,6 +334,7 @@ final class TenderUITests: XCTestCase {
         saveScreen("Nova change review")
         tap(app.buttons["voice-save"])
         XCTAssertTrue(app.staticTexts["voice-feedback"].waitForExistence(timeout: 5))
+        tap(app.buttons["nova-chat-close"])
         tap(app.buttons["nova-close"])
         dock.buttons["Groceries"].tap()
         XCTAssertTrue(app.staticTexts["oat milks"].waitForExistence(timeout: 5))
@@ -390,6 +407,7 @@ final class TenderUITests: XCTestCase {
         tap(app.buttons["Cancel Change"])
         XCTAssertFalse(app.buttons["voice-save"].exists)
         XCTAssertTrue(app.staticTexts["voice-feedback"].waitForExistence(timeout: 5))
+        tap(app.buttons["nova-chat-close"])
         tap(app.buttons["nova-close"])
         dock.buttons["Groceries"].tap()
         XCTAssertFalse(app.staticTexts["oat milks"].exists)
@@ -834,7 +852,7 @@ final class TenderUITests: XCTestCase {
         XCTAssertTrue(account.waitForExistence(timeout: 15)); tap(account)
         tap(app.buttons["choose-card-design"])
         XCTAssertTrue(app.buttons["card-artwork-automatic"].label.contains("selected"))
-        tap(app.buttons["card-artwork-fixture-premium"])
+        tapAboveDock(app.buttons["card-artwork-fixture-premium"])
         XCTAssertTrue(app.buttons["card-artwork-fixture-premium"].label.contains("selected"))
         saveScreen("Synthetic card artwork selection")
         dock.buttons["Home"].tap()
@@ -849,7 +867,7 @@ final class TenderUITests: XCTestCase {
         accounts(); tap(app.buttons["account-Test Bank · Checking · ··1234"])
         tap(app.buttons["choose-card-design"])
         XCTAssertTrue(app.buttons["card-artwork-fixture-premium"].label.contains("selected"))
-        tap(app.buttons["card-artwork-standard"])
+        tapAboveDock(app.buttons["card-artwork-standard"])
         XCTAssertTrue(app.buttons["card-artwork-standard"].label.contains("selected"))
     }
     func testCardArtworkUnavailableKeepsStandardDisplay() {
@@ -859,7 +877,7 @@ final class TenderUITests: XCTestCase {
         tap(app.buttons["account-Test Bank · Checking · ··1234"]); tap(app.buttons["choose-card-design"])
         XCTAssertTrue(app.staticTexts["Original artwork isn’t available for this bank yet."].exists)
         XCTAssertFalse(app.buttons["card-artwork-fixture-premium"].exists)
-        tap(app.buttons["card-artwork-standard"])
+        tapAboveDock(app.buttons["card-artwork-standard"])
         XCTAssertTrue(app.buttons["card-artwork-standard"].label.contains("selected"))
     }
     func testWalletHideDoesNotOpenCardDetails() {
@@ -1291,5 +1309,94 @@ final class TenderUITests: XCTestCase {
         restart(); dock.buttons["Groceries"].tap(); tap(app.buttons["Next day"])
         XCTAssertTrue(app.staticTexts["apples"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.staticTexts["Target"].exists)
+    }
+
+    // MARK: Nova's reply card, card designs and careless input
+
+    private func proposeOatMilk() {
+        openNovaMessages()
+        tap(app.buttons["Add two oat milks to groceries"]); tap(app.buttons["voice-review"])
+        XCTAssertTrue(app.buttons["voice-save"].waitForExistence(timeout: 5))
+        tap(app.buttons["nova-chat-close"])
+        XCTAssertTrue(app.navigationBars["Nova"].waitForNonExistence(timeout: 5))
+    }
+    func testNovaCardSavesOnceEvenWhenSaveIsDoubleTapped() {
+        dock.buttons["Groceries"].tap()
+        proposeOatMilk()
+        XCTAssertFalse(app.staticTexts["oat milks"].exists, "Nothing may be saved before Save")
+        let save = app.buttons["voice-save"]
+        XCTAssertEqual(save.label, "Save"); XCTAssertGreaterThanOrEqual(save.frame.height, 44)
+        save.doubleTap()
+        tap(app.buttons["nova-close"])
+        XCTAssertTrue(app.staticTexts["oat milks"].waitForExistence(timeout: 5))
+        XCTAssertEqual(app.staticTexts.matching(identifier: "oat milks").count, 1)
+    }
+    func testNovaCardDontSaveAndCloseLeaveGroceriesUnchanged() {
+        dock.buttons["Groceries"].tap()
+        proposeOatMilk()
+        tap(app.buttons["voice-dont-save"])
+        XCTAssertTrue(app.buttons["voice-save"].waitForNonExistence(timeout: 5))
+        tap(app.buttons["nova-close"])
+        proposeOatMilk()
+        // Closing Nova with a change still waiting must not save it.
+        tap(app.buttons["nova-close"])
+        XCTAssertTrue(dock.buttons["Groceries"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.staticTexts["oat milks"].exists)
+        restart(); dock.buttons["Groceries"].tap()
+        XCTAssertFalse(app.staticTexts["oat milks"].waitForExistence(timeout: 2))
+    }
+    func testNatureCardDesignCanBeChosenAndIsKeptAfterRestart() {
+        accounts(); addAccount("Checking", "100.00")
+        tap(app.buttons["account-Checking"]); tap(app.buttons["choose-card-design"])
+        tap(app.buttons["card-design-dahlia"])
+        XCTAssertTrue(app.buttons["card-design-dahlia"].label.contains("selected"))
+        restart(); accounts(); tap(app.buttons["account-Checking"]); tap(app.buttons["choose-card-design"])
+        reveal(app.buttons["card-design-dahlia"])
+        XCTAssertTrue(app.buttons["card-design-dahlia"].label.contains("selected"))
+        XCTAssertFalse(app.buttons["card-design-tulips"].label.contains("selected"))
+    }
+    func testSettingsOpensFromHomeWithoutAProfilePhoto() {
+        let settings = app.buttons["Settings"]
+        XCTAssertGreaterThanOrEqual(settings.frame.width, 44); XCTAssertGreaterThanOrEqual(settings.frame.height, 44)
+        settings.tap()
+        XCTAssertTrue(app.buttons["Accounts & Cash Wallet"].waitForExistence(timeout: 5))
+    }
+    func testDoubleTappingSaveRecordsOnePurchase() {
+        accounts(); addAccount("Checking", "100.00")
+        tap(app.buttons["account-Checking"]); tap(app.buttons["Add Purchase"])
+        enter("Merchant or description", "Market"); enter("Amount (USD)", "25.00"); chooseCategory("Groceries")
+        let save = app.navigationBars.buttons["Save"]; reveal(save); save.doubleTap()
+        XCTAssertTrue(app.staticTexts["Available balance, $75.00"].waitForExistence(timeout: 5))
+        restart(); accounts(); tap(app.buttons["account-Checking"])
+        XCTAssertTrue(app.staticTexts["Available balance, $75.00"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Purchases (1)"].exists)
+    }
+    func testExpenseFormRefusesEmptyAndOddAmounts() {
+        accounts(); addAccount("Checking", "100.00")
+        tap(app.buttons["account-Checking"]); tap(app.buttons["Add Purchase"])
+        let save = app.navigationBars.buttons["Save"]
+        XCTAssertFalse(save.isEnabled)
+        enter("Merchant or description", "Café 🥐 & “quotes”"); chooseCategory("Groceries")
+        XCTAssertFalse(save.isEnabled, "An empty amount must not save")
+        let amount = app.textFields["Amount (USD)"]
+        for odd in ["0", "-5", "abc", "1.2.3", "12.345", "99999999999999999999"] {
+            tap(amount); amount.typeText(odd)
+            XCTAssertFalse(save.isEnabled, "\(odd) must not save")
+            amount.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 24))
+        }
+        amount.typeText("0.01")
+        XCTAssertTrue(save.isEnabled); save.tap()
+        XCTAssertTrue(app.staticTexts["Available balance, $99.99"].waitForExistence(timeout: 5))
+    }
+    func testClosingTheAppDuringSaveKeepsAWholeLedger() {
+        accounts(); addAccount("Checking", "100.00")
+        tap(app.buttons["account-Checking"]); tap(app.buttons["Add Purchase"])
+        enter("Merchant or description", "Market"); enter("Amount (USD)", "25.00"); chooseCategory("Groceries")
+        tap(app.navigationBars.buttons["Save"])
+        restart(); accounts(); tap(app.buttons["account-Checking"])
+        // Either everything was saved or nothing was: never a balance without its purchase.
+        let saved = app.staticTexts["Available balance, $75.00"].waitForExistence(timeout: 5)
+        XCTAssertTrue(saved || app.staticTexts["Available balance, $100.00"].exists)
+        XCTAssertEqual(app.staticTexts["Purchases (1)"].exists, saved)
     }
 }

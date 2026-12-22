@@ -19,7 +19,7 @@ struct EmailSubscriptionsView: View {
                 if store.gmail.busy { ProgressView("Checking email access…") }
                 if let message = store.gmail.message { Text(message).font(.footnote).foregroundStyle(Ink.muted) }
             }
-            Section("Connected addresses") {
+            Section(caps: "Connected addresses") {
                 ForEach(store.ledger.subscriptionMailboxes ?? []) { mailbox in
                     VStack(alignment: .leading, spacing: 6) {
                         Text(mailbox.id)
@@ -28,7 +28,7 @@ struct EmailSubscriptionsView: View {
                     }
                 }
             }
-            Section("Needs review") {
+            Section(caps: "Needs review") {
                 let pending = (store.ledger.subscriptionEmails ?? []).filter { !$0.reviewed }.sorted { $0.received > $1.received }
                 if pending.isEmpty { Text("No new notices. Connect an address or paste an email to get started.") }
                 ForEach(pending) { email in
@@ -62,9 +62,9 @@ struct PasteSubscriptionNotice: View {
     @State private var service = ""
     @State private var text = ""
     var body: some View {
-        Form {
-            TextField("Service name", text: $service)
-            TextField("Paste trial, renewal or cancellation text", text: $text, axis: .vertical).lineLimit(6...12)
+        PaperForm {
+            TextField("Service name", text: $service, prompt: .hint("Service name"))
+            TextField("Paste trial, renewal or cancellation text", text: $text, prompt: .hint("Paste trial, renewal or cancellation text"), axis: .vertical).lineLimit(6...12)
             Text("Parsed on this device. A short preview and extracted details are saved.").font(.caption)
             Button("Find Subscription Details") {
                 guard let email = SubscriptionEmailParser.parse(id: UUID().uuidString, mailbox: "Pasted notice", sender: service, subject: String(text.prefix(120)), body: text, received: Date()) else { store.error = "No trial, subscription or renewal wording was found. You can add a recurring payment manually."; return }
@@ -86,8 +86,8 @@ struct ReviewSubscriptionEmail: View {
     @State private var remind = false
     @State private var saving = false
     var body: some View {
-        Form {
-            Section("Email detected · review required") {
+        PaperForm {
+            Section(caps: "Email detected · review required") {
                 Text(email.subject); Text(email.mailbox).font(.caption)
                 Text("Received " + email.received.formatted(date: .abbreviated, time: .shortened)).font(.caption)
                 Picker("Subscription", selection: $match) {
@@ -95,7 +95,7 @@ struct ReviewSubscriptionEmail: View {
                     ForEach(store.ledger.recurring) { Text($0.name + ($0.sourceMailbox.map { " · " + $0 } ?? "")).tag(Optional($0.id)) }
                 }
                 if email.kind != "cancellation" {
-                    TextField("Service name", text: $name)
+                    TextField("Service name", text: $name, prompt: .hint("Service name"))
                     TenderField("Renewal price in USD", text: $amount, numeric: true)
                     DatePicker(email.kind == "trial" ? "Trial ends" : "Next renewal", selection: $date, displayedComponents: .date)
                     Toggle("I checked this date", isOn: $dateConfirmed)

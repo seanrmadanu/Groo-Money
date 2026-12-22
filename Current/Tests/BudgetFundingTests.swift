@@ -248,4 +248,38 @@ final class BudgetFundingTests: XCTestCase {
         var groceries = transaction(); groceries.category = "FOOD_AND_DRINK_GROCERIES"
         XCTAssertEqual(ledger.suggestedCategory(for: groceries)?.symbol, "carrot")
     }
+    func testEverySpendingTotalAgreesToTheCentThroughRefreshesAndRetries() throws {
+        var ledger = funded()
+        let cents: [Int64] = [1, 9, 10, 99, 101, 1999, 3333, 3333, 6667, 12_345]
+        var bank = cents.enumerated().map { index, amount -> BankTransaction in
+            var item = transaction("posted-\(index)", amount: amount); item.merchant = "Shop \(index)"
+            if index % 3 == 0 { item.category = "UNKNOWN" }
+            return item
+        }
+        bank += [transaction("waiting", amount: 777, pending: true), transaction("moved", amount: 50_001, transfer: true), transaction("refund", amount: -1234)]
+        let manual = Expense(merchant: "Farmers market", amount: 1_07, categoryID: ledger.categories[0].id, accountID: ledger.accounts[0].id, date: Date())
+        try ledger.record(manual, deductFromBalance: false)
+        let expected = cents.reduce(107, +)
+        // Repeating the same refresh, as a retry would, changes nothing.
+        for _ in 0..<3 {
+            try ledger.receiveBankActivity([BankActivityItem(id: "bank", transactions: bank)])
+            let month = ledger.month(), report = SpendingSummary(entries: ledger.spendingEntries(in: month))
+            XCTAssertEqual(report.total, expected)
+            XCTAssertEqual(ledger.spent(in: month), expected)
+            XCTAssertEqual(report.categories.values.reduce(0, +) + report.unassigned + report.fixed, expected)
+            XCTAssertEqual(report.days.values.reduce(0, +), expected)
+            XCTAssertEqual(ledger.envelopeSpent(in: month), report.envelopeTotal)
+            for category in ledger.categories {
+                XCTAssertEqual(ledger.envelopeSpent(category: category.id, in: month), report.categories[category.id] ?? 0)
+            }
+        }
+        // Sorting purchases into envelopes moves them between groups and never changes the total.
+        _ = try ledger.categorizeSuggestedPurchases(in: ledger.month())
+        XCTAssertEqual(ledger.spent(in: ledger.month()), expected)
+        // The waiting purchase counts once when it posts.
+        bank.removeAll { $0.id.hasSuffix(":waiting") }; bank.append(transaction("settled", amount: 777))
+        try ledger.receiveBankActivity([BankActivityItem(id: "bank", transactions: bank)])
+        try ledger.receiveBankActivity([BankActivityItem(id: "bank", transactions: bank)])
+        XCTAssertEqual(ledger.spent(in: ledger.month()), expected + 777)
+    }
 }

@@ -12,9 +12,8 @@ struct WelcomeLoginView: View {
             VStack(alignment: .leading, spacing: 28) {
                 HStack {
                     Image(systemName: "leaf.circle").font(.title)
-                    Text("tender").font(.title.bold()).foregroundStyle(Ink.heading)
+                    Text("tender").font(.system(.title, design: .serif).weight(.semibold)).foregroundStyle(Ink.heading)
                 }.padding(.top, 30).accessibilityElement(children: .combine)
-                PaperDivider()
                 VStack(alignment: .leading, spacing: 12) {
                     Text("Sign in to Money App")
                         .font(.largeTitle.bold()).foregroundStyle(Ink.heading)
@@ -43,17 +42,17 @@ struct WelcomeLoginView: View {
                             .frame(maxWidth: .infinity, minHeight: 54)
                             .background(
                                 Color(red: 19.0 / 255, green: 19.0 / 255, blue: 20.0 / 255),
-                                in: RoundedRectangle(cornerRadius: 14)
+                                in: RoundedRectangle(cornerRadius: 18)
                             )
                             .overlay {
-                                RoundedRectangle(cornerRadius: 14)
+                                RoundedRectangle(cornerRadius: 18)
                                     .strokeBorder(Color(red: 142.0 / 255, green: 145.0 / 255, blue: 143.0 / 255))
                             }
                         }.buttonStyle(.plain)
                         // Native Apple styling; no authorization request until account setup is complete.
                         SignInWithAppleButton(.continue) { _ in } onCompletion: { _ in }
                             .signInWithAppleButtonStyle(.black)
-                            .frame(height: 54).clipShape(RoundedRectangle(cornerRadius: 14))
+                            .frame(height: 54).clipShape(RoundedRectangle(cornerRadius: 18))
                             .allowsHitTesting(false).accessibilityHidden(true)
                             .overlay {
                                 Button { selectedMethod = "Apple" } label: { Color.clear.contentShape(Rectangle()) }
@@ -62,8 +61,8 @@ struct WelcomeLoginView: View {
                         Button { selectedMethod = "Phone" } label: {
                             Label("Continue with phone", systemImage: "iphone")
                                 .font(.headline).frame(maxWidth: .infinity, minHeight: 54)
-                                .background(Ink.paper, in: RoundedRectangle(cornerRadius: 14))
-                                .overlay(RoundedRectangle(cornerRadius: 14).stroke(Ink.line))
+                                .background(Ink.periodControl, in: RoundedRectangle(cornerRadius: 18))
+                                .overlay(RoundedRectangle(cornerRadius: 18).stroke(Ink.line))
                         }.buttonStyle(.plain)
                     }
                 }
@@ -78,7 +77,7 @@ struct WelcomeLoginView: View {
             }
             .padding(24).frame(maxWidth: 520).frame(maxWidth: .infinity)
         }
-        .background { PaperBackground() }
+        .background { WelcomeGlow() }
         .foregroundStyle(Ink.green)
         .disabled(auth.busy)
         .sheet(isPresented: $emailForm) { NavigationStack { EmailAccountView() } }
@@ -108,11 +107,12 @@ struct EmailAccountView: View {
         return create ? .newPassword : .password
     }
     var body: some View {
-        Form {
-            Picker("Account", selection: $create) { Text("Sign In").tag(false); Text("Create Account").tag(true) }.pickerStyle(.segmented)
-            if create { TextField("Full name", text: $name).textContentType(.name).textInputAutocapitalization(.words).accessibilityIdentifier("signup-full-name") }
-            TextField("Email", text: $email).textContentType(.emailAddress).keyboardType(.emailAddress).textInputAutocapitalization(.never).autocorrectionDisabled()
-            SecureField("Password", text: $password).textContentType(passwordContentType)
+        PaperForm {
+            PaperSegments(title: "Account", selection: $create, options: [(false, "Sign In"), (true, "Create Account")])
+                .listRowInsets(EdgeInsets()).listRowBackground(Color.clear)
+            if create { TextField("Full name", text: $name, prompt: .hint("Full name")).textContentType(.name).textInputAutocapitalization(.words).accessibilityIdentifier("signup-full-name") }
+            TextField("Email", text: $email, prompt: .hint("Email")).textContentType(.emailAddress).keyboardType(.emailAddress).textInputAutocapitalization(.never).autocorrectionDisabled()
+            SecureField("Password", text: $password, prompt: .hint("Password")).textContentType(passwordContentType)
             if create { Text("Use at least 6 characters, or the stronger password required by this app’s account policy.").font(.caption) }
             Button(create ? "Create Account" : "Sign In") { Task { await auth.emailLogin(email, password: password, create: create, name: name) } }
                 .disabled(!email.contains("@") || password.isEmpty || (create && (password.count < 6 || name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || name.count > 80)) || auth.busy)
