@@ -40,7 +40,7 @@ struct SettingsView: View {
             }.paperListRows()
             Section(caps: "Your data") {
                 NavigationLink { ArchiveSettingsView() } label: { Label("Archive", systemImage: "archivebox").labelStyle(SettingsIconStyle(tile: 0x5A6E62)) }
-                NavigationLink { BackupSettingsView() } label: { Label("Backup & Restore", systemImage: "icloud").labelStyle(SettingsIconStyle(tile: 0x35705F)) }
+                NavigationLink { BackupSettingsView() } label: { Label("iCloud & Backup", systemImage: "icloud").labelStyle(SettingsIconStyle(tile: 0x35705F)) }
                 NavigationLink { PrivacySettingsView() } label: { Label("Privacy & Delete Data", systemImage: "lock.shield").labelStyle(SettingsIconStyle(tile: 0x3A5145)) }
                 Button(role: .destructive) { resetting = true } label: { Label("Reset App", systemImage: "arrow.counterclockwise").labelStyle(SettingsIconStyle(tile: 0xA0524A)) }
                 if store.ledger.isDemo { NavigationLink("Review Old Sample Data") { SampleCleanupView() } }
@@ -91,7 +91,7 @@ private struct SignOutRow: View {
     }
     private var explanation: String {
         if store.hasUnsyncedChanges { return "They’re saved only on this iPhone. They’ll be here when you sign back in on it, but not on another device." }
-        return "Your ledger stays on this iPhone, and opens only when you sign back in to this account." + (store.cloudState.enabled ? "" : " It isn’t saved in the cloud.")
+        return "Your ledger stays on this iPhone, and opens only when you sign back in to this account." + (store.icloud.isUpToDate(store) ? " It’s also saved in your iCloud." : store.cloudState.enabled ? "" : " It isn’t saved anywhere else yet.")
     }
     private func syncThenSignOut() async {
         syncing = true; defer { syncing = false }
@@ -184,16 +184,20 @@ struct BackupSettingsView: View {
     @State private var type = UTType.json
     @State private var filename = "\(AppName.text)-Backup.json"
     @State private var saved: String?
+    @State private var hasEarlierCopies = false
     var body: some View {
         PaperForm {
+            ICloudSettingsSections()
             Section {
-                Button("Save Complete Backup", systemImage: "icloud.and.arrow.up") {
+                Button("Save Complete Backup", systemImage: "square.and.arrow.up") {
                     do { prepare(try store.completeBackup(), name: "\(AppName.text)-Backup.json", type: .json) }
                     catch { store.error = "Backup could not be created. Check that attachments are present and total no more than 60 MB." }
                 }
-                Button("Restore Backup", systemImage: "icloud.and.arrow.down") { importer = true }.disabled(store.bankUpdating)
+                Button("Restore Backup", systemImage: "square.and.arrow.down") { importer = true }.disabled(store.bankUpdating)
                 if let saved { Text(saved).font(.footnote) }
-            } footer: { Text("Choose iCloud Drive in the Files sheet. The complete backup includes receipts and photos. Saving is manual; this free-team build does not enable an iCloud container or automatic synchronization. Restoring requires bank reauthorization before updates resume.") }
+                if hasEarlierCopies { NavigationLink("Earlier Copies") { EarlierCopiesView() }.accessibilityIdentifier("earlier-copies") }
+            } header: { SectionTitle("Backup file") } footer: { Text("A file you save yourself, with your receipts and photos included. After you restore one, your bank needs to be connected again.") }
+            .paperListRows()
             Section {
                 DisclosureGroup("Export for analysis") {
                     Button("Ledger JSON") { do { prepare(try JSONEncoder.tender.encode(store.ledger), name: "\(AppName.text)-Ledger.json", type: .json) } catch { store.error = "Could not create export." } }
@@ -202,7 +206,9 @@ struct BackupSettingsView: View {
                     Button("Monthly Summary") { prepare(Data(store.summary().utf8), name: "\(AppName.text)-Monthly.txt", type: .plainText) }
                 }
             } footer: { Text("Analysis exports omit attachment files. Exports contain financial information; bank access tokens are never included.") }
-        }.paperForm().navigationTitle("Backup & Restore")
+        }.paperForm().navigationTitle("iCloud & Backup")
+            .onAppear { hasEarlierCopies = !EarlierCopiesView.find(in: store.root).isEmpty }
+            .onChange(of: store.icloud.question) { hasEarlierCopies = !EarlierCopiesView.find(in: store.root).isEmpty }
             .pullToRefresh(.ledger)
             .fileExporter(isPresented: $exporter, document: document, contentType: type, defaultFilename: filename) { result in
                 switch result { case .success: saved = "Backup/export saved to your selected location."; case .failure: store.error = "The file could not be saved. Try another Files location." }
@@ -235,13 +241,14 @@ struct PrivacySettingsView: View {
         PaperForm {
             Section(caps: "Protection") {
                 Text("Bank credentials stay in the encrypted backend vault. Device access uses Keychain, and ledger and receipt files use iOS file protection. Photo recognition and \(AppName.text)’s dictation run on device.")
-                Text("AI Connections is optional. Approved assistants can use your shared app information, including bank names and balances. Bank account/card numbers and connection credentials are excluded from AI tools. Receipt and profile-photo files stay on this device. Your exported backups follow your own storage settings.").font(.footnote)
+                Text("AI Connections is optional. Approved assistants can use your shared app information, including bank names and balances. Bank account/card numbers and connection credentials are excluded from AI tools. Receipt and profile-photo files are never shared with them. Your exported backups follow your own storage settings.").font(.footnote)
+                if store.icloud.isAvailable { Text("If Save to iCloud is on, your ledger, receipts and photos are also kept in your own private iCloud. Bank logins and passwords aren’t.").font(.footnote) }
                 Text("Weather on Home is optional. If you allow location, your approximate location is sent only to the National Weather Service while the app is open, and isn’t saved on this device.").font(.footnote)
             }
             Section {
                 if !resetApp { Button("Wipe My Bank Information", role: .destructive) { bankOnly = true; confirm = true }.disabled(busy || store.bankUpdating || store.gmail.busy) }
-                Button(resetApp ? "Reset App" : "Delete All My \(AppName.text) Data", role: .destructive) { bankOnly = false; confirm = true }.disabled(busy || store.bankUpdating || store.gmail.busy)
-                if resetApp { Text("Forgets your saved \(AppName.text) login, clears all local \(AppName.text) accounts, ledgers, receipts, credentials, preferences and notifications, revokes saved bank connections, and returns to the login page. You will need to sign in again. Exported backups remain in Files. Your online Firebase account remains; you can sign in again to start a fresh local ledger.").font(.footnote) }
+                Button(resetApp ? "Reset App" : "Delete All My \(AppName.text) Data", role: .destructive) { bankOnly = false; confirm = true }.disabled(busy || store.bankUpdating || store.gmail.busy).accessibilityIdentifier("delete-all-data")
+                if resetApp { Text("Forgets your saved \(AppName.text) login, clears all local \(AppName.text) accounts, ledgers, receipts, credentials, preferences and notifications, revokes saved bank connections, and returns to the login page. You will need to sign in again. If you keep your iCloud copy, it comes back when you sign in again. Exported backups remain in Files. Your online Firebase account remains; you can sign in again to start a fresh local ledger.").font(.footnote) }
                 if remoteAccessUnknown { Text("No connection credentials are saved. Deletion can remove device data, but cannot verify or revoke old remote bank access.").font(.footnote).foregroundStyle(Ink.warning) }
                 if busy { ProgressView("Revoking bank access and deleting data…") }
                 if let message { Text(message).font(.footnote) }
@@ -250,11 +257,15 @@ struct PrivacySettingsView: View {
             .pullToRefresh(.settings)
             .onAppear { if resetApp { bankOnly = false } }
             .confirmationDialog(remoteAccessUnknown ? "Delete device data? Old remote bank access cannot be revoked without connection settings." : bankOnly ? "Wipe bank data and revoke access?" : "Delete all \(AppName.text) data and revoke bank access?", isPresented: $confirm, titleVisibility: .visible) {
-                Button("Save Backup, Then Delete", role: .destructive) {
+                if hasICloudCopy && !bankOnly {
+                    Button("Delete, but Keep My iCloud Copy", role: .destructive) { Task { await erase(.keepICloud) } }
+                    Button("Delete Everywhere, Including iCloud", role: .destructive) { Task { await erase(.everywhere) } }
+                }
+                Button(hasICloudCopy && !bankOnly ? "Save a File, Then Delete Everywhere" : "Save Backup, Then Delete", role: .destructive) {
                     do { document = ExportDocument(data: try store.completeBackup()); exporter = true }
                     catch { store.error = "Backup could not be prepared. No data has been deleted." }
                 }
-                Button("Delete Without a Backup", role: .destructive) { Task { await erase() } }
+                if !hasICloudCopy || bankOnly { Button("Delete Without a Backup", role: .destructive) { Task { await erase() } } }
                 Button("Cancel", role: .cancel) {}
             }
             .fileExporter(isPresented: $exporter, document: document, contentType: .json, defaultFilename: "\(AppName.text)-Before-Deletion.json") { result in
@@ -262,11 +273,21 @@ struct PrivacySettingsView: View {
                 else { message = "Backup was not saved. No deletion was performed." }
             }
     }
-    private func erase() async {
+    private var hasICloudCopy: Bool { store.icloud.hasSavedCopy }
+    private enum ICloudCopyChoice { case everywhere, keepICloud }
+    private func erase(_ choice: ICloudCopyChoice = .everywhere) async {
         guard !busy, !store.bankUpdating, !store.gmail.busy else { return }
+        let keeping = choice == .keepICloud
+        if keeping {
+            busy = true; await store.icloud.sync(store, now: true); busy = false
+            guard store.icloud.isUpToDate(store) else { message = "Your iCloud copy isn’t up to date yet, so nothing was deleted. Open iCloud & Backup to see why."; return }
+        }
         busy = true; store.bankMaintenance = true; defer { busy = false; store.bankMaintenance = false }
         do {
             let unknown = remoteAccessUnknown
+            await store.icloud.finishCurrentWork()
+            // iCloud first. If it can't be reached, nothing has been deleted yet.
+            if !bankOnly, !keeping, hasICloudCopy { try await store.icloud.eraseCopy(store) }
             if store.isAccountLedger {
                 if bankOnly { try await store.wipeCloudBankRecords() }
                 else { try await store.eraseCloudLedger() }
@@ -275,11 +296,20 @@ struct PrivacySettingsView: View {
             }
             if resetApp || !store.isAccountLedger { if let config = BankConfiguration.load() { try await BankClient(configuration: config).disconnect() } }
             try store.eraseLocalData(bankOnly: bankOnly)
+            var note = ""
+            if store.icloud.isAvailable {
+                if !bankOnly { try store.icloud.phoneWasCleared(keepingCopy: keeping, store) }
+                else if hasICloudCopy {
+                    store.bankMaintenance = false
+                    try await store.icloud.bankWasWiped(store)
+                    if !store.icloud.isUpToDate(store) { note = store.icloud.isOn ? " Your iCloud copy still has it, and will be updated when iCloud can be reached." : " Your iCloud copy still has it. You can delete that copy in iCloud & Backup." }
+                }
+            }
             if resetApp {
                 try await AppReset.forgetLoginAndPreferences()
                 NotificationCenter.default.post(name: .resetToLogin, object: nil)
             }
-            message = unknown ? "Device data removed. Old remote bank access could not be verified or revoked; manage it with the bank/provider." : bankOnly ? "Bank information removed and saved connections revoked." : "\(AppName.text) data deleted. Restore a saved backup if you return, then reconnect your bank."
+            message = unknown ? "Device data removed. Old remote bank access could not be verified or revoked; manage it with the bank/provider." : bankOnly ? "Bank information removed and saved connections revoked." + note : keeping ? "Your data was deleted from this iPhone and kept in iCloud. To get it back, open iCloud & Backup, then reconnect your bank." : "\(AppName.text) data deleted. Restore a saved backup if you return, then reconnect your bank."
         } catch { message = "Deletion could not finish: " + error.localizedDescription + " Retry before assuming all data was removed." }
     }
 }

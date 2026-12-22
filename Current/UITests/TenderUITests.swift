@@ -1555,6 +1555,58 @@ final class TenderUITests: XCTestCase {
         XCTAssertTrue(text(containing: "Unsynced bread").waitForExistence(timeout: 5))
     }
 
+    // MARK: iCloud, with a made-up iCloud that never contacts Apple
+
+    private var iCloudStatus: XCUIElement { app.descendants(matching: .any)["icloud-status"].firstMatch }
+    private func openICloud() {
+        openSettings(); tap(app.buttons["iCloud & Backup"])
+        XCTAssertTrue(app.navigationBars["iCloud & Backup"].waitForExistence(timeout: 5))
+    }
+    private func waitForICloud(_ words: String, file: StaticString = #filePath, line: UInt = #line) {
+        let wait = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label CONTAINS %@", words), object: iCloudStatus)
+        XCTAssertEqual(XCTWaiter.wait(for: [wait], timeout: 12), .completed, iCloudStatus.exists ? iCloudStatus.label : "No iCloud status", file: file, line: line)
+    }
+    private func choose(_ label: String) {
+        let button = app.sheets.buttons[label].firstMatch
+        (button.waitForExistence(timeout: 2) ? button : app.buttons[label].firstMatch).tap()
+    }
+    func testICloudSavesByItselfAndResetCanBringEverythingBack() {
+        openTestAccounts("--test-accounts-reset"); signIn("Avery")
+        dock.buttons["Groceries"].tap(); enter("Quick add, e.g. Bread", "Kept bread"); tap(app.buttons["Add item"])
+        openICloud(); waitForICloud("Saved to iCloud"); saveScreen("iCloud saved")
+        app.navigationBars.buttons.firstMatch.tap()
+        tap(app.buttons["Reset App"]); tap(app.buttons["delete-all-data"])
+        XCTAssertTrue(app.buttons["Delete, but Keep My iCloud Copy"].firstMatch.waitForExistence(timeout: 5)); saveScreen("iCloud reset choices")
+        choose("Delete, but Keep My iCloud Copy")
+        XCTAssertTrue(welcome.waitForExistence(timeout: 20))
+        signIn("Avery")
+        dock.buttons["Groceries"].tap()
+        XCTAssertTrue(text(containing: "Kept bread").waitForExistence(timeout: 12))
+        dock.buttons["Home"].tap()
+        XCTAssertTrue(text(containing: "Avery’s Bakery").waitForExistence(timeout: 5))
+    }
+    func testSecondPersonIsAskedBeforeUsingTheSameICloud() {
+        openTestAccounts("--test-accounts-reset"); signIn("Avery")
+        openICloud(); waitForICloud("Saved to iCloud")
+        app.terminate(); app.launchArguments = ["--test-accounts"]; app.launch()
+        XCTAssertTrue(app.buttons["Record Purchase"].waitForExistence(timeout: 15))
+        signOut(); XCTAssertTrue(welcome.waitForExistence(timeout: 5)); signIn("Jordan")
+        XCTAssertTrue(app.buttons["icloud-home-notice"].waitForExistence(timeout: 12)); saveScreen("iCloud Home notice")
+        tap(app.buttons["icloud-home-notice"])
+        XCTAssertTrue(app.staticTexts["Is this your iCloud?"].waitForExistence(timeout: 5)); saveScreen("iCloud second person")
+        tap(app.buttons["icloud-phone-only"]); waitForICloud("Only on this iPhone")
+        XCTAssertFalse(text(containing: "Avery").exists)
+    }
+    func testICloudProblemsSayWhatToDo() {
+        openTestAccounts("--test-accounts-reset", "--test-icloud-full"); signIn("Avery")
+        openICloud(); waitForICloud("Your iCloud is full"); saveScreen("iCloud full")
+        openTestAccounts("--test-icloud-signed-out"); openICloud(); waitForICloud("Sign in to iCloud"); saveScreen("iCloud signed out")
+        openTestAccounts("--test-accounts-offline"); openICloud(); waitForICloud("Waiting for internet")
+        openTestAccounts(); openICloud(); waitForICloud("Saved to iCloud")
+        openTestAccounts("--test-icloud-off"); openICloud(); XCTAssertFalse(app.switches["icloud-toggle"].exists)
+        XCTAssertTrue(app.buttons["Save Complete Backup"].exists)
+    }
+
     // MARK: Turning the phone
 
     /// The page must be exactly as wide as the phone, never wider with its sides cut off.

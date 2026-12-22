@@ -36,6 +36,8 @@
 			</array>
 		</dict>
 	</array>
+	<key>GrooICloudContainer</key>
+	<string>$(ICLOUD_CONTAINER)</string>
 	<key>TenderGoogleClientID</key>
 	<string>352739504670-f6h0f0kql6oq7qh4evv0ca2ksqdrj94n.apps.googleusercontent.com</string>
 	<key>TenderInAppBankLogin</key>

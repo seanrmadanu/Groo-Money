@@ -1,5 +1,7 @@
 import Foundation
 
+/// Whose version to use where the same detail was changed in two places.
+public enum CloudMergePreference: Sendable { case phone, cloud }
 public enum CloudMergeError: Error { case conflict([String]), invalidData }
 
 /// Three-way merge by stable record ID. Conflicting edits stop for review;
@@ -31,31 +33,40 @@ public enum CloudLedgerMerge {
             if let frameSize = local.profileFrameSize { result.profileFrameSize = frameSize }
             return try result.validated()
         }
-        func object(_ ledger: Ledger) throws -> Any { try JSONSerialization.jsonObject(with: JSONEncoder.tender.encode(ledger)) }
-        var conflicts: [String] = []
-        let result = mergeValue(base: try object(base), local: try object(local), remote: try object(remote), path: "", conflicts: &conflicts)
-        guard conflicts.isEmpty else { throw CloudMergeError.conflict(conflicts) }
-        guard let result, JSONSerialization.isValidJSONObject(result) else { throw CloudMergeError.invalidData }
-        var decoded = try JSONDecoder.tender.decode(Ledger.self, from: JSONSerialization.data(withJSONObject: result))
+        var decoded = try threeWay(base: base, local: local, remote: remote)
         decoded.profilePhoto = local.profilePhoto
         return try decoded.validated()
+    }
+    /// The record-by-record merge itself. With a preference, only details changed on
+    /// both sides follow it. The caller checks that the result is a valid ledger.
+    static func threeWay(base: Ledger, local: Ledger, remote: Ledger, preference: CloudMergePreference? = nil) throws -> Ledger {
+        func object(_ ledger: Ledger) throws -> Any { try JSONSerialization.jsonObject(with: JSONEncoder.tender.encode(ledger)) }
+        var conflicts: [String] = []
+        let result = mergeValue(base: try object(base), local: try object(local), remote: try object(remote), path: "", preference: preference, conflicts: &conflicts)
+        guard conflicts.isEmpty else { throw CloudMergeError.conflict(conflicts) }
+        guard let result, JSONSerialization.isValidJSONObject(result) else { throw CloudMergeError.invalidData }
+        return try JSONDecoder.tender.decode(Ledger.self, from: JSONSerialization.data(withJSONObject: result))
     }
     private static func same(_ a: Any?, _ b: Any?) -> Bool {
         guard let a, let b else { return a == nil && b == nil }
         return (a as? NSObject)?.isEqual(b) == true
     }
-    private static func mergeValue(base: Any?, local: Any?, remote: Any?, path: String, conflicts: inout [String]) -> Any? {
+    private static func mergeValue(base: Any?, local: Any?, remote: Any?, path: String, preference: CloudMergePreference?, conflicts: inout [String]) -> Any? {
+        func conflict(_ path: String) -> Any? {
+            if let preference { return preference == .phone ? local : remote }
+            conflicts.append(path); return local
+        }
         if same(local, remote) { return local }
         if same(local, base) { return remote }
         if same(remote, base) { return local }
         // Merge different months independently. Concurrent edits to one plan
         // must be reviewed together so its total and allocations stay consistent.
-        if path.hasPrefix("monthlyBudgetPlans.") { conflicts.append(path); return local }
+        if path.hasPrefix("monthlyBudgetPlans.") { return conflict(path) }
         if let l = local as? [String: Any], let r = remote as? [String: Any] {
             let b = base as? [String: Any] ?? [:]
             var result: [String: Any] = [:]
             for key in Set(l.keys).union(r.keys).union(b.keys).sorted() {
-                if let value = mergeValue(base: b[key], local: l[key], remote: r[key], path: path.isEmpty ? key : path + "." + key, conflicts: &conflicts) { result[key] = value }
+                if let value = mergeValue(base: b[key], local: l[key], remote: r[key], path: path.isEmpty ? key : path + "." + key, preference: preference, conflicts: &conflicts) { result[key] = value }
             }
             return result
         }
@@ -63,23 +74,22 @@ public enum CloudLedgerMerge {
            l.allSatisfy({ $0["id"] is String }), r.allSatisfy({ $0["id"] is String }) {
             let b = base as? [[String: Any]] ?? []
             let li = l.map { $0["id"] as! String }, ri = r.map { $0["id"] as! String }, bi = b.compactMap { $0["id"] as? String }
-            guard Set(li).count == li.count, Set(ri).count == ri.count, Set(bi).count == b.count else { conflicts.append(path); return local }
+            guard Set(li).count == li.count, Set(ri).count == ri.count, Set(bi).count == b.count else { return conflict(path) }
             let lm = Dictionary(uniqueKeysWithValues: zip(li, l)), rm = Dictionary(uniqueKeysWithValues: zip(ri, r)), bm = Dictionary(uniqueKeysWithValues: zip(bi, b))
             // Keep an intentional order change when only one side reordered.
             let surviving = Set(li).intersection(ri).intersection(bi)
             let lo = li.filter(surviving.contains), ro = ri.filter(surviving.contains), bo = bi.filter(surviving.contains)
-            if lo != bo && ro != bo && lo != ro { conflicts.append(path + ".order"); return local }
+            if lo != bo && ro != bo && lo != ro { return conflict(path + ".order") }
             var order = lo != bo ? li : ri
             var orderedIDs = Set(order)
             for id in ri + li where orderedIDs.insert(id).inserted { order.append(id) }
             var result: [Any] = []
             for id in order {
-                if let value = mergeValue(base: bm[id], local: lm[id], remote: rm[id], path: path + "." + id, conflicts: &conflicts) { result.append(value) }
+                if let value = mergeValue(base: bm[id], local: lm[id], remote: rm[id], path: path + "." + id, preference: preference, conflicts: &conflicts) { result.append(value) }
             }
             return result
         }
-        conflicts.append(path)
-        return local
+        return conflict(path)
     }
 }
 

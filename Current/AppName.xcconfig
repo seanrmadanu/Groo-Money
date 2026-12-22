@@ -1,3 +1,9 @@
 // The app name people see: under the icon, on screens, in Siri and in permission prompts.
 // This line is the only place to change it.
 APP_DISPLAY_NAME = Groo Money
+
+// Where the app saves each person's data in their own iCloud. Leave both lines empty to
+// build without iCloud. Filling them in needs the matching container and capability on the
+// Apple developer account first. See docs/icloud.md.
+ICLOUD_CONTAINER =
+ICLOUD_ENTITLEMENTS =

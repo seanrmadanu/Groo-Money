@@ -7,6 +7,7 @@ import OSLog
 @MainActor @Observable
 final class LedgerStore {
     let gmail: GmailSubscriptions
+    let icloud = ICloudSync()
     let isAccountLedger: Bool
     let accountScope: String?
     let accountAuth: AccountAuth?
@@ -172,8 +173,10 @@ final class LedgerStore {
         preparingHome = true
         defer { preparingHome = false; startupReady = true; trace.end(storageHealthy ? .success : .failed) }
         await loadIfNeeded()
-        guard storageHealthy, !ledger.isDemo else { return }
+        guard storageHealthy, !ledger.isDemo else { await icloud.syncAtLaunch(self); return }
         if cloudState.enabled { await synchronizeCloud() }
+        // Before the bank, so a new phone brings back saved accounts instead of adding them again.
+        await icloud.syncAtLaunch(self)
         // Home's first balance must come from the completed launch refresh.
         // Do not reveal saved balances on a timer while that request is pending.
         // Offline/failure paths retain the saved ledger and its freshness warning.
@@ -195,6 +198,7 @@ final class LedgerStore {
             }
             ledger = next
             scheduleCloudSync()
+            icloud.ledgerChanged(self)
             outcome = .success
             return true
         } catch LedgerError.staleEdit {
@@ -259,6 +263,7 @@ final class LedgerStore {
             UserDefaults.standard.set(true, forKey: "bankAccessPaused" + bankPreferenceSuffix)
             bankMessage = "Backup restored. Reauthorize your bank in Settings before fetching current information."
             Task { await refreshReminders() }
+            icloud.ledgerChanged(self)
             outcome = .success
         } catch {
             for file in stagedFiles { try? FileManager.default.removeItem(at: file) }

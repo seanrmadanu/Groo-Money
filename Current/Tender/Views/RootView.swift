@@ -1,3 +1,4 @@
+import CloudKit
 import SwiftUI
 import UIKit
 
@@ -96,16 +97,21 @@ struct RootView: View {
         .onChange(of: store.bankNetwork.revision) { _, _ in
             guard phase == .active else { return }
             Task { await store.synchronizeCloud() }
+            Task { await store.icloud.sync(store) }
             Task { await store.networkDidChange() }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .CKAccountChanged).receive(on: DispatchQueue.main)) { _ in
+            Task { await store.icloud.sync(store, now: true) }
         }
         .onReceive(NotificationCenter.default.publisher(for: .openShopping)) { _ in openShoppingIfNeeded() }
         .onReceive(NotificationCenter.default.publisher(for: .openQuickActions)) { _ in openQuickActionsIfNeeded() }
         .onReceive(NotificationCenter.default.publisher(for: .openAIConnection)) { _ in openAIIfNeeded() }
         .onChange(of: phase) { _, phase in
+            if phase == .background { store.icloud.finishInBackground(store) }
             guard phase == .active else { return }
             openVoiceIfNeeded(); openShoppingIfNeeded(); openQuickActionsIfNeeded(); openAssistantScreenIfNeeded()
             Task { await store.gmail.refresh(store: store) }
-            Task { await store.refreshReminders(); await store.synchronizeCloud() }
+            Task { await store.refreshReminders(); await store.synchronizeCloud(); await store.icloud.sync(store) }
             Task { await store.networkDidChange() }
         }
         .onAppear {
@@ -142,6 +148,12 @@ struct RootView: View {
             while !Task.isCancelled {
                 do { try await Task.sleep(for: .seconds(30)) } catch { break }
                 if phase == .active { await store.synchronizeCloud() }
+            }
+        }
+        .task {
+            while !Task.isCancelled {
+                do { try await Task.sleep(for: .seconds(120)) } catch { break }
+                if phase == .active { await store.icloud.sync(store) }
             }
         }
     }
@@ -282,6 +294,7 @@ struct OverviewView: View {
                 Label(message, systemImage: "icloud.slash").font(.footnote.weight(.medium)).foregroundStyle(Ink.warning)
                     .padding(.horizontal, 12).padding(.vertical, 9).background(Ink.card, in: RoundedRectangle(cornerRadius: 14))
             }
+            ICloudHomeNotice()
             if ledger.activeAccounts.isEmpty {
                 marksHorizon(VStack(alignment: .leading, spacing: 20) {
                     Label("Add an account or cash wallet", systemImage: "wallet.bifold").font(.title3.weight(.semibold))

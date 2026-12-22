@@ -27,6 +27,12 @@ In Product > Scheme > Edit Scheme > Run > Arguments, add one of these after `--t
 - `--test-accounts-offline`: no internet.
 - `--test-accounts-expired`: the saved sign-in is no longer accepted, so Home asks you to sign in again.
 - `--test-accounts-reset`: start over with fresh data each time.
+- `--test-icloud-full`: iCloud has no space left.
+- `--test-icloud-signed-out`: the iPhone isn't signed in to iCloud.
+- `--test-icloud-off`: a build without iCloud.
+
+Test accounts save to a made-up iCloud, a folder in the simulator. It outlives Reset App, so you can
+try bringing data back.
 
 Google sign-in and connecting a bank aren't part of the test accounts.
 The code is in `Tender/Services/TestAccounts.swift` and isn't compiled into a release build.

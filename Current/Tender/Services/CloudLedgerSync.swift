@@ -106,6 +106,7 @@ extension LedgerStore {
                     try JSONEncoder.tender.encode(latest).write(to: root.appending(path: "ledger.json"), options: [.atomic, .completeFileProtection])
                 }
                 ledger = latest
+                icloud.ledgerChanged(self)
                 cloudState.enabled = true; cloudState.revision = saved.revision; cloudState.base = accepted; cloudState.events = saved.events
                 try saveCloudState(); cloudMessage = nil
                 if latest != localAtStart { await refreshReminders() }
@@ -160,7 +161,7 @@ extension LedgerStore {
             value.profilePhoto = ledger.profilePhoto
             _ = try value.validated()
             try JSONEncoder.tender.encode(value).write(to: root.appending(path: "ledger.json"), options: [.atomic, .completeFileProtection])
-            ledger = value; cloudState.enabled = saved.connected; cloudState.revision = saved.revision; cloudState.base = saved.ledger; cloudState.events = saved.events
+            ledger = value; icloud.ledgerChanged(self); cloudState.enabled = saved.connected; cloudState.revision = saved.revision; cloudState.base = saved.ledger; cloudState.events = saved.events
             try saveCloudState(); cloudConflict = nil; cloudMessage = nil
             await refreshReminders()
         } catch { cloudMessage = "Could not resolve the conflict. Both versions are preserved: \(error.localizedDescription)" }

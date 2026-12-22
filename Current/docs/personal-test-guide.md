@@ -91,7 +91,7 @@ still follow your provider plan; no plan was upgraded.
 - Activity → Recurring: suggestions need at least three similarly priced
   purchases on a weekly/monthly/yearly cadence. Review before adding. Suggestions
   can be false positives and do not charge or create expenses automatically.
-- Settings → Backup & Restore: save a complete backup to iCloud Drive via Files.
+- Settings → iCloud & Backup: save a complete backup file via Files.
   Verify it exists before testing a restore. Restore pauses bank updates and
   marks restored bank accounts for reconnection/matching; it does not secretly
   revoke a working remote connection. Reauthorize a saved bank through Repair
@@ -127,8 +127,8 @@ per-user vaults and sessions, account deletion at the auth provider, audited
 isolation tests, consumer onboarding without owner bridge credentials, and
 sufficient Plaid production capacity. Do not distribute the personal token.
 
-Native iCloud containers remain deferred; the current free-team signing setup
-is preserved. Backup/restore uses the standard Files picker. No paid services,
+Saving to iCloud by itself is described in `docs/icloud.md`. Backup files still
+use the standard Files picker. No paid services,
 App Store distribution or TestFlight enrollment were configured here.
 
 ## Verification in this environment
