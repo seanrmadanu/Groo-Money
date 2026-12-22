@@ -53,7 +53,7 @@ No iOS compilation, live bank test or backend deployment was performed here.
 
 ---
 
-# Tender — current working version (v3)
+# Groo Money — current working version (v3)
 
 A native iOS personal finance tracker with an engraved banknote visual language: ivory paper, green ink, fine curved lines, and solid surfaces for readable financial data.
 

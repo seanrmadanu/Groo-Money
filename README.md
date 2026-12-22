@@ -1,6 +1,10 @@
+# Groo Money
+
+An iPhone app for personal budgeting. It was called Tender, then Money App. The Xcode project, bundle ID, servers and older notes below still use the Tender name.
+
 ## Current development and workflow tests — November 9, 2026
 
-Tender is in personal testing and validation. See the [master feature checklist](Tender-Feature-Checklist.md), [current development status and 38 user workflows](Tender-Development-Status.md) and the matching [workflow test checklist](Tender-Workflow-Test-Checklist.md). The expanded [unit/performance audit](Tender-Test-Results-2026-11-09.md) records 174 passing core tests, 309 passing backend tests, simulator service checks, coverage and 57 performance workloads. Real-device acceptance and the remaining setup/release gaps are listed in those documents. Older status notes below describe earlier revisions.
+Groo Money is in personal testing and validation. See the [master feature checklist](Tender-Feature-Checklist.md), [current development status and 38 user workflows](Tender-Development-Status.md) and the matching [workflow test checklist](Tender-Workflow-Test-Checklist.md). The expanded [unit/performance audit](Tender-Test-Results-2026-11-09.md) records 174 passing core tests, 309 passing backend tests, simulator service checks, coverage and 57 performance workloads. Real-device acceptance and the remaining setup/release gaps are listed in those documents. Older status notes below describe earlier revisions.
 
 ## Accounts and signed-in Plaid — October 24, 2026
 
@@ -57,7 +61,7 @@ legacy-ledger reset was retired so existing entries are preserved.
 
 ---
 
-# Tender — start here
+# Groo Money — start here
 
 The app being developed is **v3 in Current**. Open [Current/Tender.xcodeproj](Current/Tender.xcodeproj) in Xcode, or double-click **Open Current Tender.command**.
 
