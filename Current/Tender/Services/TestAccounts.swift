@@ -124,6 +124,8 @@ enum TestAccounts {
     /// Used only the first time a person's ledger opens.
     static func firstLedger(scope: String?, uid: String?) -> Ledger? {
         guard let scope, !FileManager.default.fileExists(atPath: root.appending(path: scope).appending(path: "ledger.json").path) else { return nil }
+        // With a saved iCloud copy, start empty like a real new phone, so it can be brought back.
+        if TestICloud.holdsCopy(scope: scope) { return nil }
         var ledger = Ledger.empty()
         let tomorrow = Calendar.current.date(byAdding: .day, value: 1, to: Date())!
         func grocery(_ name: String) -> GroceryItem { var item = GroceryItem(name: name); item.plannedAt = tomorrow; item.remind = true; return item }

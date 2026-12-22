@@ -8,7 +8,11 @@ actor TestICloud: ICloudVault {
     static var shared: TestICloud? {
         ProcessInfo.processInfo.arguments.contains("--test-icloud-off") ? nil : instance
     }
-    private static let instance = TestICloud(root: URL.documentsDirectory.appending(path: "TenderTestICloud", directoryHint: .isDirectory),
+    private static let folder = URL.documentsDirectory.appending(path: "TenderTestICloud", directoryHint: .isDirectory)
+    static func holdsCopy(scope: String) -> Bool {
+        shared != nil && FileManager.default.fileExists(atPath: folder.appending(path: scope).appending(path: "copy.json").path)
+    }
+    private static let instance = TestICloud(root: folder,
                                              startsFresh: ProcessInfo.processInfo.arguments.contains("--test-accounts-reset"))
     private struct Saved: Codable { var payload: Data; var format: Int; var lineage: String; var receipt: ICloudReceipt }
     private let root: URL
