@@ -41,19 +41,18 @@ saw, so two phones can't overwrite each other.
 Deleting all data or resetting the app asks whether to keep the iCloud copy. "Delete Everywhere"
 removes the iCloud copy of the signed-in account first, and stops if iCloud can't be reached.
 
-## Turning it on for a build
+## Setup
 
-`ICLOUD_CONTAINER` and `ICLOUD_ENTITLEMENTS` in `AppName.xcconfig` are empty, so builds have no iCloud
-and the screens hide it. To turn it on:
+`ICLOUD_CONTAINER` in `AppName.xcconfig` names the container, `iCloud.com.sean.groomoney`. It was created on
+December 22, 2026 and **can't be deleted or renamed**. It doesn't match the app identifier, `com.sean.tender`,
+which has to stay the same for updates to reach people who already have the app.
 
-1. Create the container on the Apple developer account and turn on iCloud with CloudKit for the app's
-   identifier. **A container can't be deleted or renamed**, so agree on the name first.
-2. Set `ICLOUD_CONTAINER` to that name and `ICLOUD_ENTITLEMENTS = GrooMoney.entitlements`.
-3. Make new provisioning profiles. Ones made before step 1 don't include iCloud.
-4. Run a development build on an iPhone and save once. This creates the record types `LedgerCopy`
-   (`payload` asset, `format` integer, `lineage` text) and `LedgerFile` (`payload` asset).
-5. In CloudKit Console, deploy the schema from Development to Production. TestFlight and App Store builds
-   use Production, and can't save until this is done. Production record types can't be removed later.
+- Both build configurations use automatic signing, so Xcode makes profiles that include iCloud. Profiles
+  from before December 22, 2026 don't. On the command line, pass `-allowProvisioningUpdates`.
+- With `ICLOUD_CONTAINER` and `ICLOUD_ENTITLEMENTS` both empty, a build has no iCloud and the screens hide it.
+- `icloud-schema.ckdb` describes the record types. In CloudKit Console, import it into Development, then
+  deploy the schema to Production. TestFlight and App Store builds use Production and **can't save until this
+  is done**. Production record types and fields can't be removed later.
 
 Development and Production keep separate data, so a copy saved by a build from Xcode won't appear
 in a TestFlight build.
