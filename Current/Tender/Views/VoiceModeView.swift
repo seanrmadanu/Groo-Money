@@ -10,6 +10,12 @@ struct VoiceModeView: View {
 
     var initialRequest: TenderVoiceRequest.Input? = nil
     var onHome: (() -> Void)? = nil
+    var embeddedMessages: Binding<Bool>? = nil
+    var embeddedCaptureToggle: UUID? = nil
+    var closeInline: (() -> Void)? = nil
+    @Environment(\.accessibilityReduceTransparency) private var solid
+
+    private var isEmbedded: Bool { embeddedMessages != nil }
 
     @State private var audio = NovaAudio()
     @State private var transcript = ""
@@ -86,27 +92,16 @@ struct VoiceModeView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            header
-            PaperDivider()
-            chat
-        }
-        .background(Ink.paper.ignoresSafeArea())
-        .safeAreaInset(edge: .bottom, spacing: 0) { composer }
-        .overlay {
-            if initialRequest?.startsListening == true { NovaWakeEffect(listening: wakeListening, orb: novaOrbFrame) }
-        }
-        .navigationTitle("Nova")
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItem(placement: .cancellationAction) {
-                Button("Close") {
-                    visible = false
-                    clearChat()
-                    dismiss()
+            if let embeddedMessages {
+                if embeddedMessages.wrappedValue {
+                    NavigationStack { conversationScreen }
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    compactVoiceStatus
                 }
-                .frame(minHeight: 44)
+            } else {
+                conversationScreen
             }
-            ToolbarItem(placement: .primaryAction) { settingsMenu }
         }
         .sheet(item: $settings) { item in
             switch item {
@@ -114,7 +109,7 @@ struct VoiceModeView: View {
             case .speech:
                 NovaSpeechSettings(
                     spokenReplies: Binding(get: { spokenReplies }, set: { setSpeaking($0) }),
-                    rate: $rate, voiceID: $voiceID
+                    rate: $rate, voiceID: $voiceID, preview: { play("Hi, I’m Nova. What would you like to check?") }
                 )
             }
         }
@@ -155,9 +150,109 @@ struct VoiceModeView: View {
             do { try await Task.sleep(for: .seconds(timeout)) } catch { return }
             audio.finishCapture()
         }
+        .onChange(of: embeddedCaptureToggle) { _, _ in
+            guard isEmbedded, canInteract else { return }
+            toggleListening()
+        }
+        .onChange(of: embeddedMessages?.wrappedValue) { _, shown in
+            if shown == true {
+                // Switching to text retains the current draft but releases the microphone.
+                if audio.isCapturing { stopAudio() }
+            } else if shown == false {
+                editing = false
+                opening = false
+                command = nil
+            }
+        }
+        .onChange(of: proposal != nil) { _, needsReview in
+            if needsReview { embeddedMessages?.wrappedValue = true }
+        }
+        .onChange(of: suggestedRoute != nil) { _, needsReview in
+            if needsReview { embeddedMessages?.wrappedValue = true }
+        }
+    }
+
+    private var conversationScreen: some View {
+        VStack(spacing: 0) {
+            header
+            PaperDivider()
+            chat
+        }
+        .background {
+            PaperBackground()
+                .environment(\.novaWeaveOrigin, !isEmbedded && wakeListening && !novaOrbFrame.isEmpty
+                    ? CGPoint(x: novaOrbFrame.midX, y: novaOrbFrame.midY) : nil)
+        }
+        .safeAreaInset(edge: .bottom, spacing: 0) { composer }
+        .navigationTitle("Nova")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            if !isEmbedded {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Close") {
+                        visible = false
+                        clearChat()
+                        dismiss()
+                    }
+                    .frame(minHeight: 44)
+                }
+            }
+            ToolbarItem(placement: .primaryAction) { settingsMenu }
+        }
         .navigationDestination(isPresented: $opening) {
             if let command { destination(for: command) }
         }
+    }
+
+    private var compactVoiceStatus: some View {
+        HStack(spacing: 0) {
+            Button(action: toggleListening) {
+                AssistantOrb(size: 29, isPlaying: audio.isCapturing || audio.isSpeaking)
+                    .frame(width: 48, height: 56).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Nova")
+            .accessibilityHint("Start or stop listening")
+            .accessibilityIdentifier("nova-capture-toggle")
+            VStack(alignment: .leading, spacing: 2) {
+                Text(wakeListening ? "Nova is listening" : status)
+                    .font(.subheadline.weight(.semibold))
+                    .accessibilityIdentifier("nova-status")
+                if let message = audio.message {
+                    Text(message).font(.caption).foregroundStyle(Ink.muted).lineLimit(2)
+                } else if status == "Ready", let latestReply {
+                    Text(latestReply.text).font(.caption).foregroundStyle(Ink.muted).lineLimit(2)
+                } else if status == "Ready" {
+                    Text("Tap Nova to speak.").font(.caption).foregroundStyle(Ink.muted)
+                }
+            }
+            Spacer(minLength: 0)
+            iconButton(spokenReplies || audio.isSpeaking ? "Mute replies" : "Unmute replies",
+                       icon: spokenReplies || audio.isSpeaking ? "speaker.wave.2" : "speaker.slash") {
+                setSpeaking(!(spokenReplies || audio.isSpeaking))
+            }
+            iconButton("Message", icon: "bubble.left") { embeddedMessages?.wrappedValue = true }
+                .accessibilityIdentifier("nova-message-toggle")
+            iconButton("Close", icon: "xmark") { closeInline?() }
+                .accessibilityIdentifier("nova-close")
+        }
+        .foregroundStyle(Ink.heading)
+        .frame(minHeight: 56)
+        .padding(5)
+        .padding(.trailing, 6)
+        .dockGlass(Capsule(), solid: solid)
+        .shadow(color: .black.opacity(0.18), radius: 12, y: 5)
+        .frame(maxWidth: 550)
+        .padding(.horizontal, 12).padding(.vertical, 5)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("nova-inline-status")
+    }
+
+    private func toggleListening() {
+        editing = false
+        if audio.isStarting { stopAudio() }
+        else if audio.isListening { audio.finishCapture() }
+        else if !audio.isCapturing { Task { await startCapture() } }
     }
 
     private var header: some View {
@@ -167,7 +262,7 @@ struct VoiceModeView: View {
                 .animation(reduceMotion ? nil : .easeOut(duration: 0.25), value: wakeListening)
                 .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { novaOrbFrame = $0 }
             VStack(alignment: .leading, spacing: 3) {
-                Text(wakeListening ? "Nova is listening" : status)
+                Text(wakeListening && !isEmbedded ? "Nova is listening" : status)
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(Ink.heading)
                     .accessibilityIdentifier("nova-status")
@@ -200,10 +295,12 @@ struct VoiceModeView: View {
         Menu {
             Button("Session shortcuts", systemImage: "text.badge.star") {
                 editing = false
+                stopAudio()
                 settings = .shortcuts
             }
             Button("Speech settings", systemImage: "speaker.wave.2") {
                 editing = false
+                stopAudio()
                 settings = .speech
             }
             Button("Clear Chat", systemImage: "trash", role: .destructive) { clearChat() }
@@ -294,6 +391,11 @@ struct VoiceModeView: View {
                 .accessibilityIdentifier(item.id == latestReply?.id ? "voice-feedback" : "nova-message")
             if let interpretation = item.interpretation {
                 Button("Correct request", systemImage: "pencil") {
+                    if item.id == latestReply?.id {
+                        proposal = nil
+                        suggestedRoute = nil
+                    }
+                    audio.stopSpeaking()
                     transcript = interpretation
                     editing = true
                 }
@@ -340,10 +442,15 @@ struct VoiceModeView: View {
 
     private var confirmationButtons: some View {
         Group {
-            Button("Save Change", systemImage: "checkmark") { Task { await save() } }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.large)
-                .accessibilityIdentifier("voice-save")
+            Button {
+                Task { await save() }
+            } label: {
+                Label("Save Change", systemImage: "checkmark")
+                    .foregroundStyle(Ink.card)
+            }
+            .buttonStyle(.borderedProminent)
+            .controlSize(.large)
+            .accessibilityIdentifier("voice-save")
             Button("Cancel Change", role: .cancel) {
                 proposal = nil
                 reply("Cancelled. No change was saved.")
@@ -365,7 +472,11 @@ struct VoiceModeView: View {
                     .padding([.horizontal, .top], 12)
             }
             HStack(alignment: .bottom, spacing: 8) {
-                TextField("Speak or type a request", text: $transcript, axis: .vertical)
+                TextField(
+                    "Speak or type a request", text: $transcript,
+                    prompt: Text("Speak or type a request").foregroundStyle(Ink.muted),
+                    axis: .vertical
+                )
                     .lineLimit(1...5)
                     .focused($editing)
                     .disabled(audio.isCapturing || saving)
@@ -375,9 +486,7 @@ struct VoiceModeView: View {
                     .background(Ink.paper, in: RoundedRectangle(cornerRadius: 14))
                 iconButton(audio.isListening ? "Stop Listening" : "Speak",
                            icon: audio.isListening ? "stop.circle.fill" : "mic") {
-                    editing = false
-                    if audio.isListening { audio.finishCapture() }
-                    else { Task { await startCapture() } }
+                    toggleListening()
                 }
                 .disabled(!voiceEnabled || (audio.isCapturing && !audio.isListening))
                 Button {
@@ -431,7 +540,10 @@ struct VoiceModeView: View {
         awaitingCapture = false
         if !audio.transcript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             transcript = audio.transcript
-            submit(fromVoice: true)
+            // Recognition errors can leave only part of a request. Keep that
+            // draft editable instead of treating it as a completed command.
+            if audio.message == nil { submit(fromVoice: true) }
+            else { embeddedMessages?.wrappedValue = true }
         } else if audio.message == nil {
             reply("I didn’t hear a request. Tap Speak to try again.", aloud: false)
         }
@@ -454,12 +566,16 @@ struct VoiceModeView: View {
 
     private func suspend(discardProposal: Bool = true) {
         sessionID = UUID()
-        awaitingCapture = false
         interpretation?.cancel()
         interpretation = nil
         suggestedRoute = nil
         if discardProposal { proposal = nil }
         saving = false
+        stopAudio()
+    }
+
+    private func stopAudio() {
+        awaitingCapture = false
         audio.stop()
     }
 
@@ -498,7 +614,7 @@ struct VoiceModeView: View {
             switch parsed {
             case .open, .purchase, .subscription, .editSubscription, .editPurchase:
                 if interpreted {
-                    suggestedRoute = SuggestedRoute(title: "Continue in Tender", command: parsed)
+                    suggestedRoute = SuggestedRoute(title: "Continue in Money App", command: parsed)
                     reply("Open the matching screen to continue.", interpretation: scope)
                 } else { apply(parsed) }
             default:
@@ -560,6 +676,7 @@ struct VoiceModeView: View {
             if let onHome { onHome() } else { dismiss() }
         } else {
             self.command = command
+            embeddedMessages?.wrappedValue = true
             opening = true
         }
     }
@@ -670,7 +787,7 @@ struct VoiceModeView: View {
     }
 
     private func unmatched(_ name: String) -> some View {
-        ContentUnavailableView("Check the Name", systemImage: "magnifyingglass", description: Text("Tender couldn’t find a unique match for “\(name)”."))
+        ContentUnavailableView("Check the Name", systemImage: "magnifyingglass", description: Text("Money App couldn’t find a unique match for “\(name)”."))
     }
 }
 
@@ -777,6 +894,7 @@ private struct NovaSpeechSettings: View {
     @Binding var spokenReplies: Bool
     @Binding var rate: NovaSpeechRate
     @Binding var voiceID: String
+    let preview: () -> Void
     @State private var voices: [AVSpeechSynthesisVoice] = []
 
     var body: some View {
@@ -788,11 +906,12 @@ private struct NovaSpeechSettings: View {
                         ForEach(NovaSpeechRate.allCases) { rate in Text(rate.rawValue).tag(rate) }
                     }
                     Picker("Voice", selection: $voiceID) {
-                        Text("System Default").tag("")
+                        Text("Nova (Automatic)").tag("")
                         ForEach(voices, id: \.identifier) { voice in
                             Text("\(voice.name) (\(voice.language))").tag(voice.identifier)
                         }
                     }
+                    Button("Preview voice", action: preview)
                 } footer: {
                     Text("These settings apply to this chat.")
                 }

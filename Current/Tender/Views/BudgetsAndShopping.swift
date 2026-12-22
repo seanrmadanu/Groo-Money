@@ -2,6 +2,7 @@ import SwiftUI
 import PhotosUI
 
 struct BudgetView: View {
+    var onEditing: (Bool) -> Void = { _ in }
     @Environment(LedgerStore.self) private var store
     @State private var editing: BudgetCategory?
     @State private var adding = false
@@ -9,6 +10,7 @@ struct BudgetView: View {
     @State private var selected = Set<UUID>()
     @State private var deleting = false
     @State private var editingAllocations = false
+    @State private var showingFunding = false
     @State private var addingFixed = false
     @State private var editingFixed: FixedExpense?
     @State private var selectedMonth: Date?
@@ -27,18 +29,20 @@ struct BudgetView: View {
         let fundingLimit = store.ledger.budgetPlanFundingLimit(for: month, now: now)
         let assigned = store.ledger.allocatedToEnvelopes(in: plan)
         let spending = SpendingSummary(entries: store.ledger.spendingEntries(in: interval))
-        let canEditAllocation = selecting || month != currentMonth
         BudgetOverviewScreen {
             BudgetMonthHeader(month: month, currentMonth: currentMonth) { selectMonth($0, currentMonth: currentMonth) }
         } content: {
-            BudgetAllocationSummary(total: plan.total, assigned: assigned, canEdit: canEditAllocation, showPencil: selecting) {
-                editingAllocations = true
-            }
-            PaperCard { BudgetFundingSummary(showBudgetCapacity: month == currentMonth) }
             allocationDetails(plan, assigned: assigned, spending: spending, interval: interval, fundingLimit: fundingLimit)
+            if showingFunding {
+                PaperCard { BudgetFundingSummary(showBudgetCapacity: month == currentMonth) }
+            }
             PaperCard {
                 HStack {
-                    Text("Fixed expenses").font(.headline)
+                    VStack(alignment: .leading) {
+                        Text("Fixed expenses").font(.headline)
+                        let paid = fixedExpenses.filter { store.ledger.fixedOutstanding($0, at: month) == 0 }.count
+                        Text("\(paid) of \(fixedExpenses.count) paid").font(.caption).foregroundStyle(Ink.muted)
+                    }
                     Spacer()
                     if managingFixed {
                         Button("Paid", systemImage: "checkmark") {
@@ -98,14 +102,19 @@ struct BudgetView: View {
             }
             Text("Allocations apply to the selected month. Unspent amounts don’t roll over.").font(.footnote).foregroundStyle(Ink.muted)
         }.paperTitle("Budgets")
+            .onChange(of: selecting) { _, value in onEditing(value) }
             .pullToRefresh(.planning)
             .paperPeriodSwipe { offset in
                 if let date = MonthlyBudgetPlan.calendar.date(byAdding: .month, value: offset, to: month) {
                     selectMonth(date, currentMonth: currentMonth)
                 }
             }
-            .toolbar(selecting ? .hidden : .visible, for: .tabBar)
             .toolbar {
+                if !selecting {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button("Add category", systemImage: "plus") { adding = true }
+                    }
+                }
                 if #available(iOS 26, *) {
                     ToolbarItem(placement: .topBarTrailing) { editButton }.sharedBackgroundVisibility(.hidden)
                 } else {
@@ -130,14 +139,6 @@ struct BudgetView: View {
                         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 28))
                         .overlay(RoundedRectangle(cornerRadius: 28).stroke(Ink.muted.opacity(0.3), lineWidth: 1))
                         .padding(.horizontal).padding(.bottom, 8)
-                } else {
-                    HStack {
-                        Spacer()
-                        Button { adding = true } label: {
-                            Label("Add category", systemImage: "plus")
-                                .font(.headline).padding(.horizontal, 18).frame(minHeight: 52)
-                        }.buttonStyle(FloatingActionButtonStyle())
-                    }.padding(.horizontal, 18).padding(.vertical, 8)
                 }
             }
             .sheet(item: $editing) { category in NavigationStack { CategoryForm(category: category, month: month) } }
@@ -197,11 +198,25 @@ struct BudgetView: View {
         }.font(.body).foregroundStyle(Ink.heading).buttonStyle(.plain)
     }
 
+    private func statistic(_ title: String, _ amount: Int64) -> some View {
+        VStack(spacing: 5) {
+            Text(title).font(.caption.weight(.medium)).foregroundStyle(Ink.muted)
+            Text(Money.format(amount)).font(.subheadline.bold()).monospacedDigit()
+        }.lineLimit(1).minimumScaleFactor(0.6).frame(maxWidth: .infinity, minHeight: 48)
+            .contentShape(Rectangle())
+    }
+
     private func allocationDetails(_ plan: MonthlyBudgetPlan, assigned: Int64, spending: SpendingSummary, interval: DateInterval, fundingLimit: Int64?) -> some View {
         let unallocated = plan.total - assigned
         let remaining = plan.total - spending.envelopeTotal
         return PaperCard {
-            AmountRow(label: "Spent", amount: spending.envelopeTotal)
+            Text(Calendar.current.isDate(interval.start, equalTo: Date(), toGranularity: .month) ? "SPENT THIS MONTH" : "SPENT IN ENVELOPES").font(.caption.bold()).tracking(1).foregroundStyle(Ink.muted)
+            MoneyText(amount: spending.envelopeTotal).font(.largeTitle.bold())
+            if plan.total > 0 {
+                let ratio = Double(spending.envelopeTotal) / Double(plan.total)
+                ProgressView(value: min(1, max(0, ratio))).tint(remaining < 0 ? Ink.warning : .blue)
+                Text(ratio.formatted(.percent.precision(.fractionLength(0))) + " used").font(.caption.bold())
+            }
             AmountRow(label: remaining < 0 ? "Over budget by" : "Remaining", amount: abs(remaining), warning: remaining < 0)
                 .accessibilityIdentifier("monthly-budget-remaining")
             if spending.unassigned > 0 {
@@ -209,9 +224,24 @@ struct BudgetView: View {
                     CategoryReviewView(scope: .unassigned, interval: interval)
                 } label: { AmountRow(label: "Needs an envelope", amount: spending.unassigned) }
             }
-            AmountRow(label: unallocated < 0 ? "Overallocated by" : "Available to allocate",
-                      amount: abs(unallocated), warning: unallocated < 0)
-                .accessibilityIdentifier("monthly-unallocated")
+            PaperDivider()
+            HStack(spacing: 4) {
+                Button { editingAllocations = true } label: {
+                    statistic("Budget", plan.total)
+                }.accessibilityIdentifier("edit-monthly-allocations")
+                Divider()
+                Button { editingAllocations = true } label: {
+                    statistic(unallocated < 0 ? "Overallocated" : "Unallocated", abs(unallocated))
+                        .foregroundStyle(unallocated < 0 ? Ink.warning : Ink.heading)
+                }.accessibilityIdentifier("monthly-unallocated")
+                Divider()
+                Button { showingFunding.toggle() } label: {
+                    statistic("Free cash", store.ledger.budgetCapacity())
+                }.accessibilityHint("Show or hide current account balances and unpaid bills")
+            }.fixedSize(horizontal: false, vertical: true).buttonStyle(.plain)
+            if showingFunding || selecting {
+                AmountRow(label: "Allocated", amount: assigned).accessibilityIdentifier("monthly-envelope-total")
+            }
             if let fundingLimit, plan.total > fundingLimit || assigned > fundingLimit {
                 Text("Your saved plan exceeds the funds currently available. Edit allocations to bring it within the available balance.").font(.footnote).foregroundStyle(Ink.warning)
             }
@@ -240,6 +270,7 @@ struct BudgetView: View {
 }
 
 private struct BudgetOverviewScreen<Header: View, Content: View>: View {
+    @Environment(\.floatingDockHeight) private var dockHeight
     @ViewBuilder var header: Header
     @ViewBuilder var content: Content
 
@@ -248,54 +279,14 @@ private struct BudgetOverviewScreen<Header: View, Content: View>: View {
             VStack(spacing: 16) {
                 header.padding(.leading, 16).padding(.trailing, 4)
                 VStack(alignment: .leading, spacing: 20) { content }.padding(.horizontal, 12)
-            }.padding(.top, 16).padding(.bottom, 28)
+            }.padding(.top, 16).padding(.bottom, dockHeight + 28)
                 .frame(maxWidth: 700).frame(maxWidth: .infinity)
         }.scrollIndicators(.hidden).scrollDismissesKeyboard(.interactively)
             .background { PaperBackground() }
-            .paperNavigationRule()
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbarBackground(.hidden, for: .navigationBar)
             .foregroundStyle(Ink.heading).tint(Ink.heading)
             .onAppear { TenderTrace.point(.screen) }
-    }
-}
-
-private struct BudgetAllocationSummary: View {
-    let total: Int64
-    let assigned: Int64
-    let canEdit: Bool
-    let showPencil: Bool
-    let edit: () -> Void
-
-    var body: some View {
-        VStack(spacing: 0) {
-            Button(action: edit) {
-                amountRow("Total monthly allocation", amount: total, primary: true)
-                    .frame(minHeight: 48).contentShape(Rectangle())
-            }.buttonStyle(.plain).disabled(!canEdit)
-                .accessibilityLabel("Total monthly allocation, \(Money.format(total))")
-                .accessibilityHint("Change the budget and envelope allocations for the selected month.")
-                .accessibilityIdentifier("edit-monthly-allocations")
-            PaperDivider()
-            amountRow("Allocated", amount: assigned, primary: false)
-                .frame(minHeight: 42)
-                .accessibilityElement(children: .combine)
-                .accessibilityIdentifier("monthly-envelope-total")
-        }.padding(.horizontal, 15).padding(.vertical, 10)
-            .background(Ink.card, in: RoundedRectangle(cornerRadius: 13))
-            .overlay { RoundedRectangle(cornerRadius: 13).strokeBorder(Ink.rule, lineWidth: 1).allowsHitTesting(false) }
-            .foregroundStyle(Ink.heading)
-    }
-
-    private func amountRow(_ label: String, amount: Int64, primary: Bool) -> some View {
-        let title = HStack(spacing: 6) {
-            Text(label).font(primary ? .body.weight(.semibold) : .body)
-            if primary && showPencil { Image(systemName: "pencil").font(.caption).accessibilityHidden(true) }
-        }
-        let value = MoneyText(amount: amount).font(primary ? .title2.bold() : .body).fixedSize()
-        return ViewThatFits(in: .horizontal) {
-            HStack(spacing: 12) { title.fixedSize(); Spacer(minLength: 0); value }
-            VStack(alignment: .leading, spacing: 4) { title; value }
-                .frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 8)
-        }
     }
 }
 

@@ -6,9 +6,16 @@ struct RootView: View {
     @Environment(LedgerStore.self) private var store
     @Environment(\.scenePhase) private var phase
     @State private var tab = 0
+    @State private var budgetEditing = false
     @State private var sheet: SheetRoute?
     @State private var voiceInput: TenderVoiceRequest.Input?
     @State private var novaWake: TenderVoiceRequest.Input?
+    @State private var embeddedNova: TenderVoiceRequest.Input?
+    @State private var novaMessagesPresented = false
+    @State private var novaOrigin: CGPoint?
+    @State private var dockHeight: CGFloat = 76
+    private var showsMenu: Bool { embeddedNova == nil && (tab != 1 || !budgetEditing) }
+    @State private var novaCaptureToggle = UUID()
     @State private var voiceRequest = TenderVoiceRequest.shared
     @State private var settingsPath: [SettingsRoute] = []
     @State private var settingsRootID = UUID()
@@ -16,33 +23,59 @@ struct RootView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var body: some View {
         @Bindable var store = store
-        TabView(selection: $tab) {
-            NavigationStack { OverviewView(sheet: $sheet) }.tabItem { Label("Home", systemImage: "square.grid.2x2") }.tag(0)
-            NavigationStack { BudgetView() }.tabItem { Label("Budgets", systemImage: "chart.pie") }.tag(1)
-            NavigationStack { GroceryView(sheet: $sheet) }.tabItem { Label("Groceries", systemImage: "basket") }.tag(3)
-            NavigationStack { ActivityView() }.tabItem { Label("Activity", systemImage: "chart.xyaxis.line") }.tag(2)
-            NavigationStack(path: $settingsPath) { SettingsView().navigationDestination(for: SettingsRoute.self) { route in
-                switch route {
-                case .profile: ProfileSettingsView()
-                case .aiConnections: AIConnectionsView()
-                case .accounts: AccountForm()
-                case .updates: UpdateSettingsView()
-                case .archive: ArchiveSettingsView()
-                case .backup: BackupSettingsView()
-                case .privacy: PrivacySettingsView()
-                }
-            } }.id(settingsRootID).tabItem {
-                Label {
-                    Text("Settings")
-                } icon: {
-                    if let settingsAvatar {
-                        Image(uiImage: settingsAvatar).renderingMode(.original)
-                    } else {
-                        Image(systemName: "person.crop.circle")
+        ZStack(alignment: .bottom) {
+            TabView(selection: $tab) {
+                NavigationStack { OverviewView(sheet: $sheet, tab: $tab, avatar: settingsAvatar) }.toolbar(.hidden, for: .tabBar).tag(0)
+                NavigationStack { BudgetView(onEditing: { budgetEditing = $0 }) }.toolbar(.hidden, for: .tabBar).tag(1)
+                NavigationStack { GroceryView(sheet: $sheet) }.toolbar(.hidden, for: .tabBar).tag(3)
+                NavigationStack { ActivityView() }.toolbar(.hidden, for: .tabBar).tag(2)
+                NavigationStack(path: $settingsPath) { SettingsView().navigationDestination(for: SettingsRoute.self) { route in
+                    switch route {
+                    case .profile: ProfileSettingsView()
+                    case .aiConnections: AIConnectionsView()
+                    case .accounts: AccountForm()
+                    case .updates: UpdateSettingsView()
+                    case .archive: ArchiveSettingsView()
+                    case .backup: BackupSettingsView()
+                    case .privacy: PrivacySettingsView()
                     }
+                } }.id(settingsRootID).toolbar(.hidden, for: .tabBar).tag(4)
+            }
+            // The dock floats over full-height pages. Only the scrollable
+            // content needs extra room at its end.
+            .environment(\.floatingDockHeight, showsMenu || embeddedNova != nil ? dockHeight : 0)
+            .environment(\.novaWeaveOrigin, embeddedNova == nil ? nil : novaOrigin)
+            .allowsHitTesting(!novaMessagesPresented)
+            .accessibilityHidden(novaMessagesPresented)
+            if let embeddedNova {
+                VoiceModeView(
+                    initialRequest: embeddedNova,
+                    onHome: { closeNova(); tab = 0 },
+                    embeddedMessages: $novaMessagesPresented,
+                    embeddedCaptureToggle: novaCaptureToggle,
+                    closeInline: closeNova
+                )
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
+                    if !novaMessagesPresented { dockHeight = height }
                 }
-            }.tag(4)
+                .zIndex(1)
+            } else if showsMenu {
+                MoneyDock(tab: $tab, novaOrigin: $novaOrigin, nova: activateNova)
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { dockHeight = $0 }
+                    .accessibilityElement(children: .contain)
+                    .accessibilityIdentifier("money-dock")
+            }
         }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if novaMessagesPresented {
+                NovaDock(messagesPresented: $novaMessagesPresented,
+                         toggleCapture: { novaCaptureToggle = UUID() },
+                         close: closeNova)
+                    .accessibilityElement(children: .contain)
+                    .accessibilityIdentifier("nova-dock")
+            }
+        }
+        .background { PaperBackground() }
         .task(id: store.ledger.profilePhoto?.croppedImage) {
             settingsAvatar = store.ledger.profilePhoto.flatMap { photo in
                 ProfilePhotoProcessing.tabIcon(at: store.attachmentURL(photo.croppedImage))
@@ -58,7 +91,7 @@ struct RootView: View {
                 case .account: AccountForm()
                 case .recurring: RecurringForm()
                 case .grocery: GroceryForm()
-                case .voice: VoiceModeView(initialRequest: voiceInput) { tab = 0; sheet = nil }
+                case .voice: VoiceModeView(initialRequest: voiceInput, onHome: { tab = 0; sheet = nil })
                 }
             }.environment(store).tint(Ink.green)
         }
@@ -127,8 +160,20 @@ struct RootView: View {
             }
         }
     }
+    private func activateNova() {
+        guard embeddedNova == nil else { return }
+        novaMessagesPresented = false
+        embeddedNova = TenderVoiceRequest.Input(text: "", startsListening: true)
+    }
+
+    private func closeNova() {
+        novaMessagesPresented = false
+        embeddedNova = nil
+        openVoiceIfNeeded(); openShoppingIfNeeded(); openQuickActionsIfNeeded(); openAssistantScreenIfNeeded()
+    }
+
     private func openVoiceIfNeeded() {
-        guard phase == .active, sheet == nil,
+        guard phase == .active, sheet == nil, embeddedNova == nil,
               novaWake == nil || voiceRequest.pending?.startsListening == true,
               let input = voiceRequest.take() else { return }
         if input.startsListening {
@@ -139,11 +184,11 @@ struct RootView: View {
         }
     }
     private func openShoppingIfNeeded() {
-        guard novaWake == nil else { return }
+        guard novaWake == nil, embeddedNova == nil else { return }
         if UserDefaults.standard.bool(forKey: "openShopping") { UserDefaults.standard.removeObject(forKey: "openShopping"); sheet = .shopping }
     }
     private func openQuickActionsIfNeeded() {
-        guard novaWake == nil, UserDefaults.standard.bool(forKey: QuickActionsIntent.pendingKey),
+        guard novaWake == nil, embeddedNova == nil, UserDefaults.standard.bool(forKey: QuickActionsIntent.pendingKey),
               sheet == nil || sheet == .quickActions else { return }
         UserDefaults.standard.removeObject(forKey: QuickActionsIntent.pendingKey)
         sheet = .quickActions
@@ -156,7 +201,7 @@ struct RootView: View {
         withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.3)) { tab = 4; settingsPath = [.aiConnections] }
     }
     private func openAssistantScreenIfNeeded() {
-        guard phase == .active, sheet == nil, novaWake == nil, let request = store.ledger.assistantScreenRequest,
+        guard phase == .active, sheet == nil, novaWake == nil, embeddedNova == nil, let request = store.ledger.assistantScreenRequest,
               let created = request.createdAt, abs(created.timeIntervalSinceNow) < 86_400 else { return }
         let key = "assistant-screen-" + store.root.lastPathComponent
         guard UserDefaults.standard.string(forKey: key) != request.id.uuidString else { return }
@@ -189,6 +234,9 @@ struct OverviewView: View {
     @Environment(LedgerStore.self) private var store
     @AppStorage(QuickActionsIntent.setupKey) private var quickAccessReady = false
     @Binding var sheet: SheetRoute?
+    @Binding var tab: Int
+    let avatar: UIImage?
+    @AppStorage("money.hideTour") private var hideTour = false
     private var ledger: Ledger { store.ledger }
     @State private var selectedWalletID: UUID?
     @State private var openAccount: Account?
@@ -196,8 +244,38 @@ struct OverviewView: View {
     private var recentTransactions: [AccountActivityEntry] { Array(ledger.accountActivity(for: focusedAccount).prefix(4)) }
     @State private var activitySection = 0
     var body: some View {
+        VStack(spacing: 0) {
+            TimelineView(.periodic(from: .now, by: 60)) { context in
+                HomeHeader(now: context.date, avatar: avatar, tab: $tab) { sheet = .expense }
+            }
+            .padding(.horizontal, 16).padding(.vertical, 10)
+            .frame(maxWidth: 700)
+            homeContent
+        }
+        .foregroundStyle(Ink.green)
+        .background { PaperBackground() }
+        .navigationTitle("Home")
+        .toolbar(.hidden, for: .navigationBar)
+    }
+
+    private var homeContent: some View {
         PaperScreen(usesStandardHeader: false) {
-            HomeHeader(assistantPlaying: sheet == nil) { sheet = .voice }
+            TimelineView(.periodic(from: .now, by: 60)) { context in
+                HomeProgress(now: context.date, tab: $tab)
+            }
+            if !hideTour {
+                HStack(spacing: 0) {
+                    NavigationLink { ExploreTenderView(sheet: $sheet) } label: {
+                        Label("What makes MoneyApp different ›", systemImage: "sparkles")
+                            .font(.footnote.bold()).padding(.leading, 13)
+                    }
+                    Button { hideTour = true } label: {
+                        Image(systemName: "xmark").font(.caption.bold()).frame(width: 40, height: 40)
+                    }.accessibilityLabel("Dismiss")
+                }.buttonStyle(.plain).background(Ink.accent.opacity(0.18), in: Capsule())
+                    .overlay { Capsule().stroke(Ink.line.opacity(0.7)).allowsHitTesting(false) }
+            }
+            Text("ACCOUNTS").font(.caption.bold()).tracking(1.2).foregroundStyle(Ink.muted)
             if ledger.isDemo { Label("Sample ledger · not connected to a bank", systemImage: "sparkle").font(.caption).foregroundStyle(Ink.muted) }
             if store.cloudState.enabled, let message = store.cloudMessage {
                 Label(message, systemImage: "icloud.slash").font(.footnote).foregroundStyle(Ink.warning)
@@ -212,6 +290,14 @@ struct OverviewView: View {
                 VStack(alignment: .leading, spacing: 10) {
                     LeatherWalletView(accounts: ledger.activeAccounts, initialAccount: current, total: ledger.available,
                         onSelect: { selectedWalletID = $0 }, onOpen: { openAccount = $0 })
+                    if ledger.activeAccounts.count > 1 {
+                        HStack(spacing: 6) {
+                            ForEach(ledger.activeAccounts.prefix(12)) { account in
+                                Capsule().fill(Ink.accent.opacity(account.id == current.id ? 1 : 0.35))
+                                    .frame(width: account.id == current.id ? 18 : 6, height: 6)
+                            }
+                        }.frame(maxWidth: .infinity).accessibilityHidden(true)
+                    }
                     BankSyncStatusView()
                 }
             }
@@ -292,36 +378,181 @@ struct OverviewView: View {
                 }
             }
         }
-        .navigationTitle("Home")
-        .toolbar(.hidden, for: .navigationBar)
         .navigationDestination(isPresented: Binding(get: { openAccount != nil }, set: { if !$0 { openAccount = nil } })) { if let account = openAccount { AccountDetailView(accountID: account.id) } }
-        .bottomAdd("Add manual expense", identifier: "Record Purchase") { sheet = .expense }
+
         .pullToRefresh(.accounts)
     }
 }
 
-private struct HomeHeader: View {
-    let assistantPlaying: Bool
-    let openAssistant: () -> Void
-    private let orbSize: CGFloat = 104
+private struct MoneyDock: View {
+    @Binding var tab: Int
+    @Binding var novaOrigin: CGPoint?
+    let nova: () -> Void
+    @Namespace private var selection
+    @Environment(\.accessibilityReduceMotion) private var reduced
+    @Environment(\.accessibilityReduceTransparency) private var solid
+    private func item(_ id: Int, _ name: String, _ icon: String) -> some View {
+        Button { tab = id } label: {
+            VStack(spacing: 3) {
+                Image(systemName: icon).symbolVariant(tab == id ? .fill : .none).font(.title3).frame(height: 25)
+                Text(name).font(.caption2.bold()).lineLimit(1).minimumScaleFactor(0.65)
+            }.frame(maxWidth: .infinity, minHeight: 56)
+                 .background {
+                    if tab == id {
+                        Capsule().fill(Ink.accent.opacity(0.28))
+                            .matchedGeometryEffect(id: "selection", in: selection)
+                    }
+                }.contentShape(Rectangle())
+        }.accessibilityLabel(name).accessibilityAddTraits(tab == id ? .isSelected : [])
+    }
+    var body: some View {
+        HStack(spacing: 0) {
+            item(0, "Home", "square.grid.2x2")
+            item(1, "Budgets", "chart.pie")
+            item(3, "Groceries", "basket")
+            item(2, "Activity", "chart.xyaxis.line")
+            Button(action: nova) {
+                VStack(spacing: 3) {
+                    AssistantOrb(size: 29, isPlaying: false).frame(height: 25)
+                        .onGeometryChange(for: CGPoint.self) { proxy in
+                            let frame = proxy.frame(in: .global)
+                            return CGPoint(x: frame.midX, y: frame.midY)
+                        } action: { novaOrigin = $0 }
+                    Text("Nova").font(.caption2.bold())
+                }.frame(maxWidth: .infinity, minHeight: 56).contentShape(Rectangle())
+            }.accessibilityLabel("Nova").accessibilityIdentifier("open-voice")
+                .accessibilityHint("Open Nova")
+        }.buttonStyle(.plain).foregroundStyle(Ink.green).padding(5)
+            .animation(reduced ? nil : .snappy(duration: 0.32), value: tab)
+            .dockGlass(Capsule(), solid: solid)
+            .shadow(color: .black.opacity(0.18), radius: 12, y: 5)
+            .frame(maxWidth: 550).padding(.horizontal, 12).padding(.vertical, 5)
+    }
+}
+
+private struct NovaDock: View {
+    @Binding var messagesPresented: Bool
+    let toggleCapture: () -> Void
+    let close: () -> Void
+    @Environment(\.accessibilityReduceTransparency) private var solid
+
+    private func item(_ name: String, icon: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            VStack(spacing: 3) {
+                Image(systemName: icon).font(.title3.weight(.semibold)).frame(height: 25)
+                Text(name).font(.caption2.bold())
+            }.frame(maxWidth: .infinity, minHeight: 56).contentShape(Rectangle())
+        }.accessibilityLabel(name)
+    }
 
     var body: some View {
-        ZStack(alignment: .topTrailing) {
-            VStack(alignment: .leading, spacing: 12) {
-                PaperDivider().padding(.trailing, orbSize / 2)
-                SectionHeading(title: "Accounts").padding(.trailing, orbSize + 12)
+        HStack(spacing: 0) {
+            Button(action: toggleCapture) {
+                VStack(spacing: 3) {
+                    AssistantOrb(size: 29, isPlaying: true).frame(height: 25)
+                    Text("Nova").font(.caption2.bold())
+                }.frame(maxWidth: .infinity, minHeight: 56).contentShape(Rectangle())
             }
-            .padding(.top, orbSize / 2)
-            .frame(minHeight: orbSize, alignment: .topLeading)
-
-            Button(action: openAssistant) {
-                AssistantOrb(size: orbSize, isPlaying: assistantPlaying)
-                    .contentShape(Circle())
-            }
-            .buttonStyle(.plain)
             .accessibilityLabel("Nova")
-            .accessibilityIdentifier("open-voice")
+            .accessibilityHint("Start or stop listening")
+            .accessibilityIdentifier("nova-capture-toggle")
+            item("Message", icon: messagesPresented ? "bubble.left.fill" : "bubble.left") {
+                messagesPresented.toggle()
+            }
+            .accessibilityIdentifier("nova-message-toggle")
+            .accessibilityAddTraits(messagesPresented ? .isSelected : [])
+            item("Close", icon: "xmark") { close() }
+                .accessibilityIdentifier("nova-close")
         }
+        .buttonStyle(.plain).foregroundStyle(Ink.green).padding(5)
+        .dockGlass(Capsule(), solid: solid)
+        .shadow(color: .black.opacity(0.18), radius: 12, y: 5)
+        .frame(maxWidth: 550).padding(.horizontal, 12).padding(.vertical, 5)
+    }
+}
+
+private struct HomeHeader: View {
+    @Environment(AccountAuth.self) private var auth
+    @Environment(LedgerStore.self) private var store
+    let now: Date
+    let avatar: UIImage?
+    @Binding var tab: Int
+    let add: () -> Void
+    @Environment(\.accessibilityReduceTransparency) private var solid
+
+    private var greeting: String {
+        let hour = Calendar.current.component(.hour, from: now)
+        let period = hour < 12 ? "morning" : hour < 18 ? "afternoon" : "evening"
+        let name = (store.ledger.profileName ?? auth.profile?.displayName)?.split(separator: " ").first
+        return "Good " + period + (name.map { ", " + String($0) } ?? "")
+    }
+
+    var body: some View {
+        HStack {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(now, format: .dateTime.weekday(.wide).month(.abbreviated).day())
+                    .font(.subheadline.weight(.semibold)).foregroundStyle(Ink.muted)
+                Text(greeting).font(.title2.bold()).minimumScaleFactor(0.75).accessibilityAddTraits(.isHeader)
+            }
+            Spacer()
+            Button(action: add) {
+                Image(systemName: "plus").font(.headline).frame(width: 44, height: 44)
+                .moneyGlass(Circle(), interactive: true, solid: solid)
+            }.accessibilityLabel("Add manual expense").accessibilityIdentifier("Record Purchase")
+            Button { tab = 4 } label: {
+                Group {
+                    if let avatar { Image(uiImage: avatar).resizable().scaledToFill() }
+                    else { Image(systemName: "person.crop.circle.badge.gearshape").font(.title) }
+                }.frame(width: 44, height: 44).clipShape(Circle())
+                .moneyGlass(Circle(), interactive: true, solid: solid)
+            }.accessibilityLabel("Settings")
+        }.buttonStyle(.plain)
+    }
+}
+
+private struct HomeProgress: View {
+    @Environment(LedgerStore.self) private var store
+    let now: Date
+    @Binding var tab: Int
+
+    var body: some View {
+        let ledger = store.ledger
+        let interval = ledger.month(at: now, calendar: MonthlyBudgetPlan.calendar)
+        let plan = ledger.budgetPlan(at: interval.start, now: now)
+        let spent = SpendingSummary(entries: ledger.spendingEntries(in: interval)).envelopeTotal
+        let ratio = plan.total > 0 ? Double(spent) / Double(plan.total) : 0
+        let items = ledger.groceries.filter {
+            Calendar.current.isDate($0.purchasedAt ?? $0.plannedAt ?? now, inSameDayAs: now)
+        }
+        let done = items.filter { $0.checked || $0.purchasedAt != nil }.count
+        let bills = ledger.fixedExpenses(at: interval.start)
+        let paid = bills.filter { ledger.fixedOutstanding($0, at: interval.start) == 0 }.count
+        return HStack(spacing: 0) {
+            metric("Budget", plan.total > 0 ? ratio.formatted(.percent.precision(.fractionLength(0))) : "—", ratio, .blue, "chart.pie", 1)
+            Divider()
+            metric("Groceries", "\(done)/\(items.count)", Double(done) / Double(max(items.count, 1)), .green, "basket", 3)
+            Divider()
+            metric("Bills paid", "\(paid)/\(bills.count)", Double(paid) / Double(max(bills.count, 1)), .orange, "calendar", 1)
+        }.fixedSize(horizontal: false, vertical: true).padding(.vertical, 9).padding(.horizontal, 4)
+            .background(Ink.card, in: RoundedRectangle(cornerRadius: 20))
+            .overlay { RoundedRectangle(cornerRadius: 20).stroke(Ink.rule).allowsHitTesting(false) }
+    }
+
+    private func metric(_ title: String, _ value: String, _ fraction: Double, _ color: Color, _ symbol: String, _ id: Int) -> some View {
+        Button { tab = id } label: {
+            HStack(spacing: 5) {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(value).font(.headline.bold())
+                    Text(title).font(.caption.weight(.semibold)).foregroundStyle(Ink.muted)
+                }.lineLimit(1).minimumScaleFactor(0.65)
+                ZStack {
+                    Circle().stroke(color.opacity(0.18), lineWidth: 4)
+                    Circle().trim(from: 0, to: min(max(fraction, 0), 1))
+                        .stroke(color, style: StrokeStyle(lineWidth: 4, lineCap: .round)).rotationEffect(.degrees(-90))
+                    Image(systemName: symbol).font(.system(size: 10)).foregroundStyle(color)
+                }.frame(width: 25, height: 25).accessibilityHidden(true)
+            }.frame(maxWidth: .infinity, minHeight: 44).contentShape(Rectangle())
+        }.buttonStyle(.plain).accessibilityLabel(title).accessibilityValue(value)
     }
 }
 
@@ -357,7 +588,7 @@ private struct ExploreTenderView: View {
                     }
                 }
             }.paperListRows()
-        }.paperForm().navigationTitle("Explore Tender")
+        }.paperForm().navigationTitle("Explore Money App")
     }
 }
 private struct LeatherWalletView: View {
@@ -497,7 +728,7 @@ private struct LeatherWalletView: View {
                     .accessibilityLabel(revealed ? "Hide card" : "Reveal card")
             }
             HStack {
-                Label("tender", systemImage: "seal").font(.system(.caption, design: .serif).weight(.semibold)).tracking(3).opacity(0.48)
+                Text("moneyapp").font(.system(.caption, design: .serif).weight(.semibold)).tracking(3).opacity(0.48)
                 Spacer()
                 Button { nextCard(width: width) } label: { Label("Next card", systemImage: "arrow.left").font(.caption.weight(.medium)).frame(minHeight: 44) }
                     .buttonStyle(.plain).opacity(revealed && deck.count > 1 ? 1 : 0)
@@ -769,7 +1000,7 @@ private extension View {
             .background {
                 ZStack {
                     Color(red: 0.08, green: 0.23, blue: 0.18)
-                    Engraving(light: true)
+                    Engraving(light: true).opacity(0.24)
                 }
             }
             .clipShape(RoundedRectangle(cornerRadius: 22))

@@ -3,12 +3,12 @@ import UIKit
 
 enum Ink {
     static let green = Color(light: 0x173F35, dark: 0xDCE9D9)
-    static let paper = Color(light: 0xF5F3E9, dark: 0x13251F)
-    static let card = Color(light: 0xFFFDF5, dark: 0x20392F)
-    static let muted = Color(light: 0x59685B, dark: 0xAEC1B0)
-    static let line = Color(light: 0xC9CDBC, dark: 0x4C6555)
+    static let paper = Color(light: 0xF5F3E9, dark: 0x11251E)
+    static let card = Color(light: 0xFFFDF5, dark: 0x21392F)
+    static let muted = Color(light: 0x48594C, dark: 0xC2D2C5)
+    static let line = Color(light: 0xC9CDBC, dark: 0x40584C)
     static let heading = Color(light: 0x132B18, dark: 0xDCE9D9)
-    static let rule = Color(light: 0xE2DED4, dark: 0x4C6555)
+    static let rule = Color(light: 0xE2DED4, dark: 0x40584C)
     static let periodControl = Color(light: 0xE0E0D2, dark: 0x263A32)
     static let accent = Color(light: 0x38634A, dark: 0xA5C9A3)
     static let destructive = Color(light: 0xC62828, dark: 0xC62828)
@@ -65,16 +65,38 @@ struct Engraving: View {
 }
 
 struct PaperBackground: View {
+    @Environment(\.accessibilityReduceTransparency) private var solid
+    @Environment(\.colorSchemeContrast) private var contrast
+
     var body: some View {
-        ZStack(alignment: .top) {
-            Ink.paper.ignoresSafeArea()
-            Engraving().frame(height: 270)
-                .mask {
-                    LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.19),
-                        .init(color: .black, location: 0.81), .init(color: .clear, location: 1)],
-                        startPoint: .leading, endPoint: .trailing)
-                }
-                .frame(maxHeight: .infinity, alignment: .top).ignoresSafeArea()
+        Ink.paper.overlay {
+            if !solid && contrast == .standard { WovenThreads() }
+        }.ignoresSafeArea().allowsHitTesting(false).accessibilityHidden(true)
+    }
+}
+
+extension View {
+    @ViewBuilder func dockGlass<S: Shape>(_ shape: S, solid: Bool) -> some View {
+        if #available(iOS 26.0, *), !solid {
+            glassEffect(.regular.interactive(), in: shape)
+        } else if solid {
+            background(Ink.card, in: shape)
+                .overlay { shape.stroke(Ink.line).allowsHitTesting(false) }
+        } else {
+            background(.ultraThinMaterial, in: shape)
+        }
+    }
+
+    @ViewBuilder func moneyGlass<S: Shape>(_ shape: S, interactive: Bool, solid: Bool) -> some View {
+        if #available(iOS 26.0, *), !solid {
+            if interactive {
+                glassEffect(.regular.interactive(), in: shape)
+            } else {
+                glassEffect(.regular, in: shape)
+            }
+        } else {
+            background(Ink.card, in: shape)
+                .overlay { shape.stroke(Ink.line).allowsHitTesting(false) }
         }
     }
 }
@@ -88,7 +110,12 @@ struct PaperDivider: View {
     }
 }
 
+extension EnvironmentValues {
+    @Entry var floatingDockHeight: CGFloat = 0
+}
+
 struct PaperScreen<Content: View>: View {
+    @Environment(\.floatingDockHeight) private var dockHeight
     private let source: StaticString
     private let line: UInt
     private let usesStandardHeader: Bool
@@ -103,14 +130,12 @@ struct PaperScreen<Content: View>: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) { content }
-                .padding(.horizontal, 16).padding(.top, 16).padding(.bottom, 28)
+                .padding(.horizontal, 16).padding(.top, 16).padding(.bottom, dockHeight + 28)
                 .frame(maxWidth: 700).frame(maxWidth: .infinity)
         }.scrollIndicators(.hidden).scrollDismissesKeyboard(.interactively)
-            .background {
-                if usesStandardHeader { PaperBackground() }
-                else { Ink.paper.ignoresSafeArea() }
-            }
-            .paperNavigationRule(visible: usesStandardHeader)
+            .background { if usesStandardHeader { PaperBackground() } }
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbarBackground(.hidden, for: .navigationBar)
             .foregroundStyle(Ink.green)
             .onAppear { TenderTrace.point(.screen, source: source, line: line) }
     }
@@ -285,7 +310,8 @@ extension View {
     }
 
     func paperForm(source: StaticString = #fileID, line: UInt = #line) -> some View {
-        scrollIndicators(.hidden).scrollContentBackground(.hidden).background(Ink.paper.ignoresSafeArea())
+        modifier(FormEndSpacing())
+            .scrollIndicators(.hidden).scrollContentBackground(.hidden).background(Ink.paper.ignoresSafeArea())
             .paperNavigationRule().tint(Ink.green)
             .onAppear { TenderTrace.point(.screen, source: source, line: line) }
     }
@@ -393,7 +419,16 @@ struct FloatingActionButtonStyle: ButtonStyle {
             .shadow(color: Ink.green.opacity(0.12), radius: 6, y: 3)
     }
 }
+private struct FormEndSpacing: ViewModifier {
+    @Environment(\.floatingDockHeight) private var dockHeight
+
+    func body(content: Content) -> some View {
+        content.contentMargins(.bottom, dockHeight > 0 ? dockHeight + 28 : nil, for: .scrollContent)
+    }
+}
+
 struct BottomAdd: ViewModifier {
+    @Environment(\.floatingDockHeight) private var dockHeight
     @Environment(\.dynamicTypeSize) private var textSize
     var title: String
     var identifier: String? = nil
@@ -402,24 +437,28 @@ struct BottomAdd: ViewModifier {
     let line: UInt
     var action: () -> Void
     func body(content: Content) -> some View {
-        content.safeAreaInset(edge: .bottom, alignment: .trailing, spacing: 0) {
-            Button {
-                TenderTrace.point(.primaryAction, source: source, line: line)
-                action()
-            } label: {
-                if textSize.isAccessibilitySize {
-                    Image(systemName: "plus").font(.system(size: 24, weight: .semibold)).frame(width: 56, height: 56)
-                } else {
-                    Label(title, systemImage: "plus").font(.headline).padding(.horizontal, 18).frame(minHeight: 52)
+        // The floating action already contributes its height to the scroll
+        // inset. Include the dock once here instead of counting it twice.
+        content.environment(\.floatingDockHeight, 0)
+            .safeAreaInset(edge: .bottom, alignment: .trailing, spacing: 0) {
+                Button {
+                    TenderTrace.point(.primaryAction, source: source, line: line)
+                    action()
+                } label: {
+                    if textSize.isAccessibilitySize {
+                        Image(systemName: "plus").font(.system(size: 24, weight: .semibold)).frame(width: 56, height: 56)
+                    } else {
+                        Label(title, systemImage: "plus").font(.headline).padding(.horizontal, 18).frame(minHeight: 52)
+                    }
                 }
+                    .buttonStyle(FloatingActionButtonStyle())
+                    .padding(.horizontal, 18).padding(.vertical, 8)
+                    .padding(.bottom, dockHeight)
+                    .accessibilityIdentifier(identifier ?? title)
+                    .accessibilityLabel(title)
+                    .disabled(!enabled)
+                    .opacity(enabled ? 1 : 0.5)
             }
-                .buttonStyle(FloatingActionButtonStyle())
-                .padding(.horizontal, 18).padding(.vertical, 8)
-                .accessibilityIdentifier(identifier ?? title)
-                .accessibilityLabel(title)
-                .disabled(!enabled)
-                .opacity(enabled ? 1 : 0.5)
-        }
     }
 }
 extension View {
