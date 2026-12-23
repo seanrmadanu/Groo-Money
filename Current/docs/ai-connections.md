@@ -8,12 +8,42 @@ AI-requested changes save immediately. There is no special Undo flow: purchases 
 
 ## Connect an account
 
-1. Sign in to Tender, then open Settings → AI Connections.
-2. Choose Enable cloud connections and review the sharing explanation. This uploads the signed-in account’s ledger to its private Tender cloud storage. Adding the settings screen alone does not upload anything.
-3. Add the address below as a custom MCP server in ChatGPT’s web Plugins settings, or as a custom connector in Claude’s Connectors settings. Availability depends on the AI account/workspace.
-4. Start authorization in the AI product. Its Tender approval page can open the iPhone app. On a computer, copy its connection code into Tender → AI Connections → Review connection.
-5. Check the client domain, return destination, signed-in Tender account and requested read/write access. Approve in Tender, then return to the original browser window to finish. ChatGPT and Claude require separate approvals.
-6. Enable that connection in the conversation and ask for a supported change. The connection does not monitor unrelated conversations. Host tool-approval prompts may still apply.
+Everything starts in Settings → AI Connections. There is no separate step to turn on sharing: Allow does it, after saying that an online copy of the budget will be kept.
+
+**On the iPhone**
+
+1. Tap Connect beside Claude or ChatGPT, then Open. The AI's own page opens inside the app in Apple's browser view (`SFSafariViewController`), so the app can't read the page or what is typed. It doesn't share Safari's or Chrome's sign-in, so people usually sign in once.
+2. Claude's form is already filled in: tap Add, then Connect. ChatGPT has no link that fills in its form, so the bar above the page copies the name and address: tap Add, then Add custom MCP server, paste both, tick the box and tap Create as a plugin.
+3. Our sign-in page opens. Tap Open Groo Money, check what is shared, and tap Allow. That screen appears over the page, because closing the page would stop it from finishing.
+
+**On a computer**
+
+1. In the app, tap Get My Code under Connecting from a computer, choose the AI, then tap Allow and Show Code.
+2. Type the 6-character code on our page that the AI opens.
+
+ChatGPT's phone form was seen working in Chrome on an iPhone on 2026-12-22. The whole flow in the in-app browser hasn't been tried with the real services yet.
+
+Steps inside Claude and ChatGPT (their sign-in, Add or Create, Connect, and turning the connection on in a chat) can't be removed by this app. Being listed in their directories would remove the steps that add the address. Which plans can add a connection is decided by each product.
+
+After Allow, the row waits for the AI's own page to finish, then says Connected. The list is checked again whenever the app comes back to the front. To disconnect, tap Connected, then Disconnect.
+
+A connection ends 30 days after it is made; the screen shows the date. Connecting again uses the same steps.
+
+### Setup pages and codes
+
+- `GET /connect/claude` and `GET /connect/chatgpt` are public instruction pages with no account information.
+- `POST /v3/codes` with `{"provider":"claude"}` needs a signed-in phone that is already sharing. It answers with a code of letters and numbers that are hard to mix up. The code stands for that account and that AI, works once, and ends after 10 minutes or when a newer one is made. An account can make 20 an hour.
+- `POST /oauth/code` is our own page sending what was typed. It must come from the browser that started the request. A page allows 10 tries, and one internet address 60 an hour.
+- `GET /v3/codes/<code>` tells the phone that made the code whether it is `waiting`, `used`, or needs `approve`. The last one is for an app whose maker nobody has confirmed: the phone shows the Allow screen, and nothing connects before that.
+- Anyone who gets an unused code can connect their own Claude or ChatGPT to that budget, so the code screen says never to share it.
+- The phone flow uses the `tender://ai-connect` link and `/v3/authorize/<request>`, as before.
+- Deploy the Worker together with the app build that has Get My Code. Builds up to 19 can still connect on the phone, but their scanner and code entry have nothing to read on the new page.
+
+### A new phone, or after reinstalling
+
+The AI stays connected on the server while the new phone isn't sharing yet. The screen says so and offers Share from This Phone. If the phone and the online copy can't be combined, the person picks which budget to keep, and a spare copy of each is saved first. The same choice appears inside the Allow screen.
+
+To try all of this with made-up people, see [test-accounts.md](test-accounts.md).
 
 Server address: `https://tender-ai-connections.tender-bank-bridge.workers.dev/mcp`
 
@@ -139,3 +169,5 @@ Reversed/future report intervals can return zero spending instead of an invalid-
 - Deployment and probes: `build/nov2-ai-deploy-final.log`, `build/nov2-ai-public-probes-final.json`. Existing OAuth storage, grants and encryption secret preserved; bank Worker unchanged. Older phone clients retain fields they cannot encode; build10 marks app-settings support explicitly.
 - Device: `build/nov2-ai-device-build-final.log` and successful deep/strict codesign. After reconnection, installation succeeded (`build/nov2-ai-device-install-unlocked.json`); read-only installed metadata confirms build10 (`build/nov2-ai-device-version-unlocked.json`). After an initial screen-lock denial, the final launch succeeded (`build/nov2-ai-device-launch-final.json`).
 - Workspace: existing dirty feature branch retained to preserve earlier work; no commit, merge or push. Implementation decisions and review dispositions: `build/nov2-ai-access-progress.md`.
+
+The step pictures are drawn in `backend/assistant-pictures.mjs`. Pictures of Groo Money's own screens are in `backend/assistant-screens.mjs`. The web pages use them directly. After changing one, run `node scripts/draw-connection-pictures.mjs` to update the app's copies.

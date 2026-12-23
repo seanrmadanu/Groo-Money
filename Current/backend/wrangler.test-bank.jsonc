@@ -1,0 +1,29 @@
+{
+  // Made-up banks for friends' test logins. A separate Worker with its own storage
+  // and keys, so it can't reach the live bank server's connections.
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "groo-money-test-bank",
+  "main": "worker.mjs",
+  "compatibility_date": "2026-10-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "workers_dev": true,
+  "preview_urls": false,
+  "vars": {
+    "PLAID_ENV": "sandbox",
+    "PLAID_COUNTRY_CODES": "US",
+    "TENDER_LINK_MODE": "browser",
+    "TENDER_PUBLIC_URL": "https://groo-money-test-bank.tender-bank-bridge.workers.dev",
+    "TENDER_USER_ID": "test-bank",
+    "FIREBASE_PROJECT_ID": "tender-84bd7",
+    "FIREBASE_API_KEY": "AIzaSyDurRm7JXsN-jduDKNGdClenrjlc0pugfo"
+  },
+  "durable_objects": {
+    "bindings": [
+      {"name": "BANK_VAULT", "class_name": "BankVault"},
+      {"name": "ACCOUNT_BANK_VAULT", "class_name": "AccountBankVault"}
+    ]
+  },
+  "migrations": [{"tag": "v1-test-bank", "new_sqlite_classes": ["BankVault", "AccountBankVault"]}],
+  "observability": {"enabled": false},
+  "account_id": "037b277ea7a8baf6f1333d564201556e"
+}

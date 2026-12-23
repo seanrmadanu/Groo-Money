@@ -56,7 +56,7 @@ export function applyGroceryPurchaseChange(ledger, args, origin, now, { fail, ba
     fail('Choose a grocery purchase link action and its matching fields.');
   }
   if (!isReference(transactionID) || (replacingTransactionID !== undefined && !isReference(replacingTransactionID))) {
-    fail('Use an opaque bank transaction reference from Tender.');
+    fail('Use an opaque bank transaction reference from Groo Money.');
   }
   const item = grocery(ledger, groceryID, fail);
   const current = groceryBankPurchaseFields(item).bankTransactionID;

@@ -246,7 +246,7 @@ final class AccountAuth: NSObject, ASWebAuthenticationPresentationContextProvidi
         guard storageKey == expectedScope, let saved = session else { throw BankError.message("Sign in again to connect your bank.") }
         if saved.expires.timeIntervalSinceNow < 90 || rejectedToken == saved.token { try await refresh(saved) }
         guard storageKey == expectedScope, let current = session else { throw BankError.message("Sign-in changed. Open Accounts again.") }
-        return BankConfiguration(server: BankConfiguration.accountServer, token: current.token)
+        return BankConfiguration(server: BankConfiguration.accountServer(for: current.email), token: current.token)
     }
     func emailLogin(_ email: String, password: String, create: Bool, name: String = "") async {
         guard !busy else { return }; busy = true; clearMessage(); defer { busy = false }

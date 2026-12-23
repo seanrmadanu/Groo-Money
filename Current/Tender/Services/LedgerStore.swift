@@ -15,6 +15,8 @@ final class LedgerStore {
     var cloudMessage: String?
     var cloudConflict: CloudLedgerSnapshot?
     var pendingAIAuthorization: String?
+    /// Claude’s or ChatGPT’s page is open inside the app, and has to stay open to finish.
+    var aiBrowserOpen = false
     @ObservationIgnored var cloudSyncTask: Task<Void, Never>?
     @ObservationIgnored var cloudSyncInProgress = false
     @ObservationIgnored var cloudSyncWaiters: [CheckedContinuation<Void, Never>] = []
@@ -29,7 +31,7 @@ final class LedgerStore {
         #endif
         if let accountScope {
             guard let accountAuth else { return nil }
-            return BankClient(configuration: BankConfiguration(server: BankConfiguration.accountServer, token: ""), accountAuth: accountAuth, accountScope: accountScope)
+            return BankClient(configuration: BankConfiguration(server: BankConfiguration.accountServer(for: accountAuth.email), token: ""), accountAuth: accountAuth, accountScope: accountScope)
         }
         return BankConfiguration.load().map { BankClient(configuration: $0) }
     }
@@ -429,11 +431,13 @@ final class LedgerStore {
                 return lastBankAttemptSucceeded
             }
             let result: BankSyncResponse = try await client.call("v1/sync", method: "POST")
-            guard result.environment == "production" else { throw BankError.message("Test bank data cannot be imported into this account.") }
+            // Test logins hold only made-up banks; everyone else holds only real ones.
+            let usesTestBank = isAccountLedger && TestLogin.matches(accountAuth?.email ?? "")
+            guard result.environment == (usesTestBank ? "sandbox" : "production") else { throw BankError.message("Test bank data cannot be imported into this account.") }
             try Task.checkCancellation()
             var syncResult = BankSyncResult()
             guard update({ ledger in
-                syncResult = try ledger.synchronizeBankAccounts(result.accounts, environment: result.environment, reauthorized: reauthorized)
+                syncResult = try ledger.synchronizeBankAccounts(result.accounts, environment: result.environment, reauthorized: reauthorized, allowingTestBank: usesTestBank)
                 try ledger.receiveBankActivity(result.items)
                 if ledger.bankSync == nil { ledger.bankSync = BankSyncRecord() }
                 ledger.bankSync?.balancesCheckedAt = result.balancesCheckedAt

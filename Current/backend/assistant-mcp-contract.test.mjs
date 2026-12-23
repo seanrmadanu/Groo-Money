@@ -327,7 +327,7 @@ test('ledger errors propagate as tool errors and revoked connections include rec
     const h = harness({ status, body: { error: 'Synthetic ledger error' } }), { value } = await h.call('tender_context');
     assert.equal(value.result.isError, true); assert.deepEqual(value.result.structuredContent, { error: 'Synthetic ledger error' });
     assert.equal(value.result.content[0].text, JSON.stringify(value.result.structuredContent));
-    if (status === 403) assert.match(value.result._meta['mcp/www_authenticate'][0], /Reconnect Tender/);
+    if (status === 403) assert.match(value.result._meta['mcp/www_authenticate'][0], /Reconnect Groo Money/);
     else assert.equal(value.result._meta, undefined);
   }
 });

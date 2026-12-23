@@ -89,7 +89,7 @@ extension Ledger {
                 bankTransactionDetails?.removeValue(forKey: pendingID)
             }
         }
-        let refreshedPrefixes = items.map { "production:" + $0.id + ":" }
+        let refreshedPrefixes = items.flatMap { ["production:" + $0.id + ":", "sandbox:" + $0.id + ":"] }
         let byID = Dictionary(uniqueKeysWithValues: incoming.map { ($0.id, $0) })
         let replacements = Dictionary(grouping: incoming.filter { !$0.pending && $0.pendingID != nil }, by: { $0.pendingID! })
         var linkedIDs = Set(expenses.compactMap(\.bankTransactionID) + (archivedItems?.expenses ?? []).compactMap { $0.expense.bankTransactionID })

@@ -63,7 +63,7 @@ export function validateLedger(l, previous, now = new Date(), zone = 'UTC') {
     }
   }
   safe(l);
-  if (!l || l.schemaVersion !== 1 || l.isDemo === true || !Array.isArray(l.accounts) || !Array.isArray(l.categories) || !Array.isArray(l.expenses)) fail('Use a personal Tender ledger.');
+  if (!l || l.schemaVersion !== 1 || l.isDemo === true || !Array.isArray(l.accounts) || !Array.isArray(l.categories) || !Array.isArray(l.expenses)) fail('Use a personal Groo Money ledger.');
   if (Buffer.byteLength(JSON.stringify(l)) > 8_000_000) fail('This ledger exceeds the current 8 MB cloud limit.', 413);
   for (const [key, limit] of [['accounts', 1000], ['categories', 1000], ['expenses', 100000], ['fixedExpenses', 1000]]) {
     const list = l[key] ?? [];
@@ -218,7 +218,7 @@ function recordManualPurchase(ledger, args, entityID, origin, now, zone) {
   return expense;
 }
 export function applyAssistantChange(state, command, source, now = new Date()) {
-  if (!state.connected || !state.ledger) fail('Open Tender and enable AI Connections first.', 403);
+  if (!state.connected || !state.ledger) fail('Open Groo Money and connect this assistant in AI Connections first.', 403);
   if (!['chatgpt', 'claude', 'assistant'].includes(source)) fail('Invalid connection source.', 403);
   if (!uuid(command.requestID) || !Number.isFinite(Date.parse(command.issuedAt)) || Math.abs(+now - Date.parse(command.issuedAt)) > 86400000) fail('This request expired. Create a new request.');
   const digest = hash(command), saved = state.requests[command.requestID];
@@ -347,7 +347,7 @@ export function applyAssistantChange(state, command, source, now = new Date()) {
   return result;
 }
 export function assistantContext(state, now = new Date(), requestedMonth) {
-  if (!state.connected || !state.ledger) fail('Open Tender and enable AI Connections first.', 403);
+  if (!state.connected || !state.ledger) fail('Open Groo Money and connect this assistant in AI Connections first.', 403);
   const l = state.ledger, clean = makeRedactor(state.ledger);
   const currentMonth = monthKey(now, state.timeZone);
   const month = selectBudgetMonth(requestedMonth, currentMonth);

@@ -27,7 +27,7 @@ const settingsGuidance = {
   },
   reminders: {
     path: ['Settings', 'Bank Updates & Reminders', 'Shopping & recurring reminders'],
-    steps: ['Turn the switch on or off. To grant notification access, tap Enable Notifications and approve the iPhone prompt. If permission is already denied, open Tender in iPhone Settings and allow notifications there.'],
+    steps: ['Turn the switch on or off. To grant notification access, tap Enable Notifications and approve the iPhone prompt. If permission is already denied, open Groo Money in iPhone Settings and allow notifications there.'],
   },
   bankAccounts: {
     path: ['Settings', 'Accounts & Cash Wallet'],
@@ -43,11 +43,11 @@ const settingsGuidance = {
   },
   aiConnections: {
     path: ['Settings', 'AI Connections'],
-    steps: ['Tap Enable AI Connections if it is off. Open the assistant’s approval link or paste the connection code, then use Review connection and approve the requested access. To revoke access, tap Disconnect next to the connection or Disconnect all AI access.'],
+    steps: ['Tap Connect next to Claude or ChatGPT and follow the steps, then tap Allow. If you are connecting from a computer, tap Get My Code and type it on the page the computer shows. To stop, tap Connected, then Disconnect or Stop Sharing with All AI.'],
   },
   syncConflict: {
-    path: ['Settings', 'AI Connections', 'Sync needs review'],
-    steps: ['Review the conflict. Choose Keep phone version or Use cloud version, then confirm Use selected version. Tender saves recovery copies before applying your choice.'],
+    path: ['Settings', 'AI Connections', 'Choose which budget to keep'],
+    steps: ['Compare the two budgets. Tap Keep This Phone’s or Keep the Online Copy, then confirm. Groo Money saves a spare copy of each on the phone first.'],
   },
   archive: {
     path: ['Settings', 'Archive'],
@@ -59,11 +59,11 @@ const settingsGuidance = {
   },
   privacy: {
     path: ['Settings', 'Privacy & Delete Data'],
-    steps: ['Choose Wipe My Bank Information or Delete All My Tender Data. Review what will be removed and choose whether to save a backup before confirming.'],
+    steps: ['Choose Wipe My Bank Information or Delete All My Groo Money Data. Review what will be removed and choose whether to save a backup before confirming.'],
   },
   reset: {
     path: ['Settings', 'Reset App'],
-    steps: ['Review the reset screen and choose whether to save a backup before confirming. Reset signs you out of Tender.'],
+    steps: ['Review the reset screen and choose whether to save a backup before confirming. Reset signs you out of Groo Money.'],
   },
   signOut: {
     path: ['Settings', 'Sign Out'],
@@ -71,7 +71,7 @@ const settingsGuidance = {
   },
   shoppingShortcut: {
     path: ['Settings', 'Quick Actions Shortcut'],
-    steps: ['Create a shortcut with Tender’s Open Tender Quick Actions action. In iPhone Settings, open Accessibility, Touch, Back Tap, then Double Tap and select the shortcut.'],
+    steps: ['Create a shortcut with Groo Money’s Open Quick Actions action. In iPhone Settings, open Accessibility, Touch, Back Tap, then Double Tap and select the shortcut.'],
   },
 };
 
@@ -124,9 +124,9 @@ export function applyAppChange(l, kind, args, origin, now, entityID, h) {
   let entity, label;
   switch (kind) {
     case 'save_settings':
-      return fail('Change settings on the iPhone. Read Tender app data for the steps.');
+      return fail('Change settings on the iPhone. Read Groo Money app data for the steps.');
     case 'open_screen':
-      if (!['home', 'budgets', 'groceries', 'activity', 'profile', 'accounts', 'updates', 'archive', 'backup', 'privacy', 'ai_connections', 'shopping', 'add_purchase'].includes(args.screen)) fail('Choose a Tender screen.');
+      if (!['home', 'budgets', 'groceries', 'activity', 'profile', 'accounts', 'updates', 'archive', 'backup', 'privacy', 'ai_connections', 'shopping', 'add_purchase'].includes(args.screen)) fail('Choose a Groo Money screen.');
       l.assistantScreenRequest = { id: entityID, screen: args.screen, createdAt: stamp(now) }; label = 'Screen ready on next phone sync'; break;
     case 'save_envelope': {
       if (!cents(args.allocationCents)) fail('Provide a valid allocation.');
@@ -248,7 +248,7 @@ export function applyAppChange(l, kind, args, origin, now, entityID, h) {
             for (const b of history.recurring) if (!l.recurring.some(x => x.id === b.id)) { if (!l.categories.some(c => c.id === b.categoryID)) b.categoryID = fallback(); l.recurring.push(b); }
             for (const g of history.groceries) if (!l.groceries.some(x => x.id === g.id)) l.groceries.push(g);
             // Offline accounts must never carry imported bank records.
-            if (history.bankItems?.some(i => i.transactions.length) || Object.keys(history.details ?? {}).length) fail('Restore this historical linked account inside Tender.');
+            if (history.bankItems?.some(i => i.transactions.length) || Object.keys(history.details ?? {}).length) fail('Restore this historical linked account inside Groo Money.');
             l.archivedCards = l.archivedCards.filter(c => c.id !== itemID);
           }
         }

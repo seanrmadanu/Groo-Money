@@ -170,6 +170,7 @@ struct RootView: View {
         guard let code = UserDefaults.standard.string(forKey: "pendingAIConnection") else { return }
         UserDefaults.standard.removeObject(forKey: "pendingAIConnection")
         store.pendingAIAuthorization = code
+        guard !store.aiBrowserOpen else { return }
         settingsPath = []; settingsRootID = UUID()
         withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.3)) { tab = 4; settingsPath = [.aiConnections] }
     }
