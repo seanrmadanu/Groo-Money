@@ -306,7 +306,7 @@
 				INFOPLIST_KEY_CFBundleDisplayName = "$(APP_DISPLAY_NAME)";
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.finance";
 				INFOPLIST_KEY_LSSupportsOpeningDocumentsInPlace = YES;
-				INFOPLIST_KEY_NSCameraUsageDescription = "Use the camera when you choose to scan a price label or a QR code, photograph a receipt or bill, or take a profile photo.";
+				INFOPLIST_KEY_NSCameraUsageDescription = "Use the camera when you choose to scan a price label, photograph a receipt or bill, or take a profile photo.";
 				INFOPLIST_KEY_NSMicrophoneUsageDescription = "Listen for a request when you wake Nova or dictate in $(APP_DISPLAY_NAME).";
 				INFOPLIST_KEY_NSSpeechRecognitionUsageDescription = "Transcribe $(APP_DISPLAY_NAME) commands, shopping items, and subscription details.";
 				INFOPLIST_KEY_UISupportedInterfaceOrientations = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
@@ -338,7 +338,7 @@
 				INFOPLIST_KEY_CFBundleDisplayName = "$(APP_DISPLAY_NAME)";
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.finance";
 				INFOPLIST_KEY_LSSupportsOpeningDocumentsInPlace = YES;
-				INFOPLIST_KEY_NSCameraUsageDescription = "Use the camera when you choose to scan a price label or a QR code, photograph a receipt or bill, or take a profile photo.";
+				INFOPLIST_KEY_NSCameraUsageDescription = "Use the camera when you choose to scan a price label, photograph a receipt or bill, or take a profile photo.";
 				INFOPLIST_KEY_NSMicrophoneUsageDescription = "Listen for a request when you wake Nova or dictate in $(APP_DISPLAY_NAME).";
 				INFOPLIST_KEY_NSSpeechRecognitionUsageDescription = "Transcribe $(APP_DISPLAY_NAME) commands, shopping items, and subscription details.";
 				INFOPLIST_KEY_UISupportedInterfaceOrientations = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";

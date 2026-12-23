@@ -114,18 +114,11 @@ final class ServiceContractTests: XCTestCase {
         XCTAssertThrowsError(try decode(#"{"environment":"production","accounts":[],"items":[],"errors":[]}"#) as BankSyncResponse)
     }
 
-    func testConnectionCodesAcceptWhatPeopleTypePasteOrScan() {
-        let full = String(repeating: "ab", count: 32)
-        XCTAssertEqual(AIConnectionCode.read("abcd-2345"), "ABCD2345")
-        XCTAssertEqual(AIConnectionCode.read(" ABCD 2345 \n"), "ABCD2345")
-        XCTAssertEqual(AIConnectionCode.read(full.uppercased()), full)
-        XCTAssertEqual(AIConnectionCode.read("tender://ai-connect?request=" + full), full)
-        for bad in ["", "ABCD234", "ABCD-23456", "ABCD-234O", "ABCD-2341", "../health", "tender://ai-connect?request=short"] { XCTAssertNil(AIConnectionCode.read(bad), bad) }
-    }
-    func testOnlyTheAppsOwnQRCodeStartsAConnection() {
-        let full = String(repeating: "ab", count: 32)
-        XCTAssertEqual(AIConnectionCode.scanned("tender://ai-connect?request=" + full), full)
-        for other in ["", full, "ABCD-2345", "https://example.com/?request=" + full, "tender://shopping?request=" + full, "tender://ai-connect"] { XCTAssertNil(AIConnectionCode.scanned(other), other) }
+    func testComputerCodeIsShownInTwoParts() throws {
+        let code: AIComputerCode = try decode(#"{"code":"ABC234","expiresAt":"2026-12-22T20:00:00.123Z"}"#)
+        XCTAssertEqual(code.shown, "ABC-234"); XCTAssertNotNil(code.expires)
+        let waiting: AICodeStatus = try decode(#"{"status":"waiting","requestID":null}"#)
+        XCTAssertEqual(waiting.status, "waiting"); XCTAssertNil(waiting.requestID)
     }
     func testAddToClaudeLinkFillsInTheForm() {
         let link = AIConnectionsClient.addToClaude.absoluteString

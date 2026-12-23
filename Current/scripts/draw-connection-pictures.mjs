@@ -6,7 +6,7 @@ import { picture } from '../backend/assistant-pictures.mjs';
 import { screens } from '../backend/assistant-screens.mjs';
 const { chromium } = createRequire(import.meta.url)('playwright');
 // The pictures AIConnectionsView shows; the rest are only on the web pages.
-const used = ['send', 'plus', 'scan', 'allow-chatgpt', 'install', 'claude', 'continue', 'open', 'allow-claude', 'test-claude'];
+const used = ['chatgpt-add', 'chatgpt-form', 'create', 'allow-chatgpt', 'install', 'claude', 'continue', 'open', 'allow-claude', 'test-claude'];
 const looks = {
   light: '--paper:#e9eee5;--card:#f8faf5;--ink:#12241b;--muted:#4f6156;--rule:#dbe3d7;--action:#24523c;--on:#f4f8f1;--quiet:#dfe7db',
   dark: '--paper:#0b120f;--card:#142019;--ink:#eef4ea;--muted:#a3b5a5;--rule:#26382e;--action:#a9c9a4;--on:#0f1d16;--quiet:#1f2f26',

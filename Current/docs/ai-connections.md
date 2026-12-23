@@ -10,15 +10,18 @@ AI-requested changes save immediately. There is no special Undo flow: purchases 
 
 Everything starts in Settings → AI Connections. There is no separate step to turn on sharing: Allow does it, after saying that an online copy of the budget will be kept.
 
-**Claude, on the iPhone**
+**On the iPhone**
 
-1. Tap Connect beside Claude, then Open Claude. The link opens Claude's "Add custom connector" page with the name and address already filled in.
-2. In Claude, tap Add, then Connect.
-3. Claude shows our sign-in page. Tap Open Groo Money, check what is shared, and tap Allow. Go back to Claude; its page finishes by itself.
+1. Tap Connect beside Claude or ChatGPT, then Open. The AI's own page opens inside the app in Apple's browser view (`SFSafariViewController`), so the app can't read the page or what is typed. It doesn't share Safari's or Chrome's sign-in, so people usually sign in once.
+2. Claude's form is already filled in: tap Add, then Connect. ChatGPT has no link that fills in its form, so the bar above the page copies the name and address: tap Add, then Add custom MCP server, paste both, tick the box and tap Create as a plugin.
+3. Our sign-in page opens. Tap Open Groo Money, check what is shared, and tap Allow. That screen appears over the page, because closing the page would stop it from finishing.
 
-**ChatGPT, once on a computer**
+**On a computer**
 
-ChatGPT adds outside apps only on its website, and has no link that fills in the details. Tap Connect beside ChatGPT to get the setup page address. That page lists the ChatGPT steps with copy buttons. At the end, tap Scan QR Code in Settings → AI Connections, or use the iPhone Camera. The 8-character code under Enter a Code Instead is the backup.
+1. In the app, tap Get My Code under Connecting from a computer, choose the AI, then tap Allow and Show Code.
+2. Type the 6-character code on our page that the AI opens.
+
+ChatGPT's phone form was seen working in Chrome on an iPhone on 2026-12-22. The whole flow in the in-app browser hasn't been tried with the real services yet.
 
 Steps inside Claude and ChatGPT (their sign-in, Add or Create, Connect, and turning the connection on in a chat) can't be removed by this app. Being listed in their directories would remove the steps that add the address. Which plans can add a connection is decided by each product.
 
@@ -26,12 +29,15 @@ After Allow, the row waits for the AI's own page to finish, then says Connected.
 
 A connection ends 30 days after it is made; the screen shows the date. Connecting again uses the same steps.
 
-### Setup pages and short codes
+### Setup pages and codes
 
 - `GET /connect/claude` and `GET /connect/chatgpt` are public instruction pages with no account information.
-- The computer page shows a QR code of the `tender://ai-connect` link and a short code made from letters and numbers that are hard to mix up. A code works for the same 10 minutes as its request.
-- `GET /v3/authorize/<short code>` needs a signed-in phone and is limited to 30 tries an hour for each account. Knowing a code isn't enough to connect: the signed-in person still has to tap Allow, and the AI's browser has to be the one that started.
-- Deploy the Worker before shipping an app build that uses these. Older app builds keep working with the newer Worker through the link and QR code.
+- `POST /v3/codes` with `{"provider":"claude"}` needs a signed-in phone that is already sharing. It answers with a code of letters and numbers that are hard to mix up. The code stands for that account and that AI, works once, and ends after 10 minutes or when a newer one is made. An account can make 20 an hour.
+- `POST /oauth/code` is our own page sending what was typed. It must come from the browser that started the request. A page allows 10 tries, and one internet address 60 an hour.
+- `GET /v3/codes/<code>` tells the phone that made the code whether it is `waiting`, `used`, or needs `approve`. The last one is for an app whose maker nobody has confirmed: the phone shows the Allow screen, and nothing connects before that.
+- Anyone who gets an unused code can connect their own Claude or ChatGPT to that budget, so the code screen says never to share it.
+- The phone flow uses the `tender://ai-connect` link and `/v3/authorize/<request>`, as before.
+- Deploy the Worker together with the app build that has Get My Code. Builds up to 19 can still connect on the phone, but their scanner and code entry have nothing to read on the new page.
 
 ### A new phone, or after reinstalling
 

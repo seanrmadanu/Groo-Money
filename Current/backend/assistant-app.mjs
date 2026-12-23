@@ -43,7 +43,7 @@ const settingsGuidance = {
   },
   aiConnections: {
     path: ['Settings', 'AI Connections'],
-    steps: ['Tap Connect next to Claude or ChatGPT and follow the steps, then tap Allow. If you are connecting from a computer, tap Scan QR Code. To stop, tap Connected, then Disconnect or Stop Sharing with All AI.'],
+    steps: ['Tap Connect next to Claude or ChatGPT and follow the steps, then tap Allow. If you are connecting from a computer, tap Get My Code and type it on the page the computer shows. To stop, tap Connected, then Disconnect or Stop Sharing with All AI.'],
   },
   syncConflict: {
     path: ['Settings', 'AI Connections', 'Choose which budget to keep'],

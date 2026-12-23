@@ -541,45 +541,49 @@ final class TenderUITests: XCTestCase {
         XCTAssertEqual(app.staticTexts["profile-display-name"].label, "Taylor Example")
         saveScreen("Signup name supplies profile identity")
     }
-    /// Connects the made-up Claude the way someone on a computer does, with a typed code.
-    private func connectAI(code: String = "abcd-2345") {
-        tap(app.buttons["ai-enter-code"])
-        let field = app.textFields["ai-connection-code"]
-        tap(field); field.typeText(code)
-        tap(app.buttons["ai-review-code"])
-        XCTAssertTrue(app.buttons["ai-allow"].waitForExistence(timeout: 5)); app.buttons["ai-allow"].tap()
-        XCTAssertTrue(app.staticTexts["Allowed"].waitForExistence(timeout: 8))
+    /// Connects the way someone on a computer does. The made-up computer types the code after a moment.
+    private func connectAI(_ provider: String = "claude") {
+        tap(app.buttons["ai-get-code"]); tap(app.buttons["ai-get-code-" + provider])
+        XCTAssertTrue(app.buttons["ai-show-code"].waitForExistence(timeout: 5)); app.buttons["ai-show-code"].tap()
+        XCTAssertTrue(app.staticTexts["Allowed"].waitForExistence(timeout: 15))
         XCTAssertTrue(app.buttons["ai-copy-eggs"].exists, "People get a message to test with")
         app.buttons["Done"].tap()
-        XCTAssertTrue(app.buttons["Stop Sharing with All AI"].waitForExistence(timeout: 8) || app.buttons["ai-enter-code"].exists)
+        XCTAssertTrue(app.buttons["Stop Sharing with All AI"].waitForExistence(timeout: 8) || app.buttons["ai-get-code"].exists)
     }
-    func testAIConnectionStepsRefuseBadCodesAndDisconnect() {
+    func testAIConnectionStepsShowACodeAndDisconnect() {
         app.terminate(); app.launchArguments = ["--ui-testing", "--ai-connections-test"]; app.launch()
         XCTAssertTrue(app.buttons["Record Purchase"].waitForExistence(timeout: 10))
         openSettings(); tap(app.buttons["ai-connections-settings"])
-        tap(app.buttons["ai-connect-claude"])
-        XCTAssertTrue(app.buttons["ai-open-claude"].waitForExistence(timeout: 5))
-        saveScreen("Connect Claude steps"); app.buttons["Cancel"].tap()
-        tap(app.buttons["ai-connect-chatgpt"])
-        XCTAssertTrue(app.buttons["ai-send-chatgpt"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.buttons["ai-setup-scan"].exists)
-        saveScreen("Connect ChatGPT steps")
-        tap(app.descendants(matching: .any).matching(identifier: "ai-code-instead").firstMatch)
-        let field = app.textFields["ai-connection-code"]
-        tap(field); field.typeText("abc\n")
-        XCTAssertTrue(app.staticTexts["ai-code-problem"].waitForExistence(timeout: 5))
-        tap(field); field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 10) + "cbcd 2345\n")
-        XCTAssertTrue(app.staticTexts["Let ChatGPT use your budget?"].waitForExistence(timeout: 5))
-        saveScreen("Allow ChatGPT")
-        app.buttons["Don’t Allow"].tap()
-        XCTAssertTrue(app.buttons["ai-connect-chatgpt"].waitForExistence(timeout: 5), "Saying no connects nothing")
-        connectAI(code: "cbcd2345")
-        XCTAssertTrue(app.buttons["ai-connected-chatgpt"].waitForExistence(timeout: 5))
+        for provider in ["claude", "chatgpt"] {
+            tap(app.buttons["ai-connect-" + provider])
+            XCTAssertTrue(app.buttons["ai-open-" + provider].waitForExistence(timeout: 5))
+            saveScreen("Connect \(provider) steps"); app.buttons["Cancel"].tap()
+        }
+        tap(app.buttons["ai-get-code"]); tap(app.buttons["ai-get-code-chatgpt"])
+        XCTAssertTrue(app.staticTexts["Let ChatGPT use your budget?"].waitForExistence(timeout: 5), "People see what is shared before a code")
+        XCTAssertFalse(app.staticTexts["ai-code"].exists)
+        saveScreen("Before the code"); app.buttons["Cancel"].tap()
+        XCTAssertTrue(app.buttons["ai-connect-chatgpt"].waitForExistence(timeout: 5), "Cancel connects nothing")
+        tap(app.buttons["ai-get-code"]); tap(app.buttons["ai-get-code-chatgpt"])
+        tap(app.buttons["ai-show-code"])
+        XCTAssertTrue(app.staticTexts["ai-code"].waitForExistence(timeout: 5))
+        saveScreen("Code for ChatGPT")
+        XCTAssertTrue(app.staticTexts["Allowed"].waitForExistence(timeout: 15)); app.buttons["Done"].tap()
+        XCTAssertTrue(app.buttons["ai-connected-chatgpt"].waitForExistence(timeout: 8))
         XCTAssertFalse(app.buttons["ai-connect-chatgpt"].exists, "A connected AI never says Connect")
         saveScreen("ChatGPT connected")
         tap(app.buttons["ai-connected-chatgpt"]); tap(app.buttons["ai-disconnect-chatgpt"])
         app.buttons.matching(NSPredicate(format: "label == 'Disconnect' AND identifier != 'ai-disconnect-chatgpt'")).firstMatch.tap()
         XCTAssertTrue(app.buttons["ai-connect-chatgpt"].waitForExistence(timeout: 5))
+    }
+    func testAnUnconfirmedAppStillNeedsAllowOnThePhone() {
+        app.terminate(); app.launchArguments = ["--ui-testing", "--ai-connections-test", "--ai-unconfirmed-test"]; app.launch()
+        XCTAssertTrue(app.buttons["Record Purchase"].waitForExistence(timeout: 10))
+        openSettings(); tap(app.buttons["ai-connections-settings"])
+        tap(app.buttons["ai-get-code"]); tap(app.buttons["ai-get-code-chatgpt"]); tap(app.buttons["ai-show-code"])
+        XCTAssertTrue(app.buttons["ai-allow"].waitForExistence(timeout: 15))
+        app.buttons["Don’t Allow"].tap()
+        XCTAssertTrue(app.buttons["ai-connect-chatgpt"].waitForExistence(timeout: 5), "Saying no connects nothing")
     }
     func testAIConnectionsAreOptInAndSourcesSurviveNormalEditingAndDeletion() {
         app.terminate(); app.launchArguments = ["--ui-testing", "--ai-connections-test"]; app.launch()

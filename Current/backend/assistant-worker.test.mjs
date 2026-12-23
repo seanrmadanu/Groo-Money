@@ -44,11 +44,6 @@ test('OAuth + native approval + MCP save isolate users, enforce scopes, preserve
     assert.equal(html.includes('<script>test</script>'), false);
     const input = JSON.parse(/const args=(.*?);let busy/.exec(html)[1]);
     assert.equal(/Tender/.test(html), false, 'People see the app’s own name');
-    const short = /class="code">([A-Z2-9]{4})-([A-Z2-9]{4})</.exec(html), shortCode = short[1] + short[2];
-    const byCode = await (await call('/v3/authorize/' + shortCode, { uid: 'alice' })).json();
-    assert.equal(byCode.id, input.id, 'A short code finds the same request');
-    await call('/v3/authorize/' + shortCode, { status: 401 });
-    await call('/v3/authorize/' + (shortCode.startsWith('A') ? 'B' : 'A') + shortCode.slice(1), { uid: 'alice', status: 404 });
     const cookie = page.headers.getSetCookie().map(c => c.split(';')[0]).join('; ');
     await call('/v3/authorize/' + input.id, { uid: 'bob', method: 'POST', status: 409 });
     const listed = async () => (await (await call('/v3/connections', { uid: 'alice' })).json()).connections.length;
@@ -157,9 +152,6 @@ test('OAuth + native approval + MCP save isolate users, enforce scopes, preserve
     assert.equal((await mcp(readOnly, 'tender_record_purchase', request)).isError, true);
     assert.equal((await mcp(readOnly, 'tender_save_settings', { requestID: crypto.randomUUID(), issuedAt: request.issuedAt, expectedRevision: 1, profileName: 'Forbidden' })).isError, true);
     assert.equal((await mcp(readOnly, 'tender_app_data', { section: 'settings' })).structuredContent.profile.name, 'Taylor');
-    let refused = 0;
-    for (let i = 0; i < 31 && !refused; i++) if ((await mf.dispatchFetch(base + '/v3/authorize/ZZZZZZZ' + 'ABCDEFGHJK'[i % 10], { headers: { Authorization: 'Bearer ' + jwt('carol') } })).status === 429) refused = i;
-    assert.equal(refused, 30, 'Guessing codes is limited for each account');
     await call('/v3/disconnect', { uid: 'alice', method: 'POST' });
     assert.equal((await mcp(readOnly, 'tender_context')).isError, true);
   } finally { await mf.dispose(); }

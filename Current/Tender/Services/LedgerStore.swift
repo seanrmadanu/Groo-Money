@@ -15,6 +15,8 @@ final class LedgerStore {
     var cloudMessage: String?
     var cloudConflict: CloudLedgerSnapshot?
     var pendingAIAuthorization: String?
+    /// Claude’s or ChatGPT’s page is open inside the app, and has to stay open to finish.
+    var aiBrowserOpen = false
     @ObservationIgnored var cloudSyncTask: Task<Void, Never>?
     @ObservationIgnored var cloudSyncInProgress = false
     @ObservationIgnored var cloudSyncWaiters: [CheckedContinuation<Void, Never>] = []

@@ -14,7 +14,7 @@ test('public pages stay hidden until there is a real publisher and contact', () 
   }
 });
 test('the reviewer sign-in is offered only when a reviewer account is set', () => {
-  const page = review => consentPage({ details, provider: 'claude', id: 'a'.repeat(64), code: 'ABCD2345', proof: 'p', handle: 'h', nonce: 'n', review });
+  const page = review => consentPage({ details, provider: 'claude', id: 'a'.repeat(64), proof: 'p', handle: 'h', nonce: 'n', review });
   assert.doesNotMatch(page(false), /reviewer|password/i);
   assert.match(page(true), /App reviewer\?/);
 });

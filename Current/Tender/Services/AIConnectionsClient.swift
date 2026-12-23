@@ -20,21 +20,17 @@ struct AIAuthorizationRequest: Codable, Identifiable {
     var expiresAt: String
     var approved: Bool
 }
-/// What a person can type, paste or scan to continue a connection: the 8-character
-/// code from the sign-in page, its full code, or the page's link into the app.
-enum AIConnectionCode {
-    /// A QR code can hold anything, so only the app's own connection link counts.
-    static func scanned(_ text: String) -> String? {
-        guard let link = URLComponents(string: text), link.scheme == "tender", link.host == "ai-connect" else { return nil }
-        return read(text)
-    }
-    static func read(_ text: String) -> String? {
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        let value = URLComponents(string: trimmed)?.queryItems?.first(where: { $0.name == "request" })?.value ?? trimmed
-        if value.range(of: "^[a-fA-F0-9]{64}$", options: .regularExpression) != nil { return value.lowercased() }
-        let short = value.uppercased().filter { $0 != "-" && !$0.isWhitespace }
-        return short.range(of: "^[A-HJKMNP-Z2-9]{8}$", options: .regularExpression) == nil ? nil : short
-    }
+/// A code for connecting from a computer. It stands for this account until it's used once or runs out.
+struct AIComputerCode: Decodable {
+    var code: String
+    var expiresAt: String
+    var expires: Date? { try? Date(expiresAt, strategy: Date.ISO8601FormatStyle(includingFractionalSeconds: true)) }
+    var shown: String { code.prefix(3) + "-" + code.dropFirst(3) }
+}
+struct AICodeStatus: Decodable {
+    /// "waiting", "used", or "approve" when the app asking still needs a yes on this phone.
+    var status: String
+    var requestID: String?
 }
 struct AIServiceStatus: Decodable { var configured: Bool }
 struct AIEmptyResponse: Decodable {}
@@ -58,6 +54,7 @@ struct AIConnectionsClient {
         link.percentEncodedQuery! += "&connectorUrl=" + address.addingPercentEncoding(withAllowedCharacters: .alphanumerics)!
         return link.url!
     }
+    static let chatGPTPlugins = URL(string: "https://chatgpt.com/plugins")!
     static func setupPage(_ provider: AssistantProvider) -> URL { URL(string: server + "/connect/" + provider.rawValue)! }
     var auth: AccountAuth?
     var accountScope: String?
@@ -112,9 +109,12 @@ enum AIConnectionsFixture {
     static var snapshot = CloudLedgerSnapshot(revision: 0, epoch: 0, connected: false, ledger: nil, events: [])
     private static var didSimulateTimeout = false
     private static var connections: [AIConnection] = []
-    /// A made-up request: codes starting with C are from ChatGPT, the rest from Claude.
+    /// How often the made-up code was checked. The made-up computer types it after a moment.
+    private static var checks = 0
+    private static var codeProvider = AssistantProvider.claude
+    /// A made-up request: ones starting with C are from ChatGPT, the rest from Claude.
     static func request(_ code: String) -> AIAuthorizationRequest {
-        let provider: AssistantProvider = code.hasPrefix("C") ? .chatgpt : .claude, site = provider == .chatgpt ? "chatgpt.com" : "claude.ai"
+        let provider: AssistantProvider = code.uppercased().hasPrefix("C") ? .chatgpt : .claude, site = provider == .chatgpt ? "chatgpt.com" : "claude.ai"
         return AIAuthorizationRequest(id: code, provider: provider, clientName: provider.name, clientDomain: site, redirectHost: site, scopes: ["ledger.read", "ledger.write"], expiresAt: "", approved: false)
     }
     static func call<T: Decodable>(_ path: String, method: String, body: Data?) throws -> T {
@@ -123,6 +123,20 @@ enum AIConnectionsFixture {
             let asked = request(String(path.dropFirst("v3/authorize/".count)))
             if method == "POST" { connections.append(AIConnection(id: asked.id, provider: asked.provider, scopes: asked.scopes)) }
             return try JSONDecoder.tender.decode(T.self, from: JSONEncoder.tender.encode(asked))
+        }
+        if path == "v3/codes", let body {
+            codeProvider = (try JSONDecoder().decode([String: AssistantProvider].self, from: body))["provider"] ?? .claude; checks = 0
+            return try JSONDecoder.tender.decode(T.self, from: JSONEncoder.tender.encode(["code": "ABC234", "expiresAt": Date.now.addingTimeInterval(600).formatted(Date.ISO8601FormatStyle(includingFractionalSeconds: true))]))
+        }
+        if path.hasPrefix("v3/codes/") {
+            checks += 1
+            guard checks > 1 else { return try JSONDecoder.tender.decode(T.self, from: Data(#"{"status":"waiting"}"#.utf8)) }
+            if ProcessInfo.processInfo.arguments.contains("--ai-unconfirmed-test") {
+                let id = String(repeating: codeProvider == .chatgpt ? "c" : "a", count: 64)
+                return try JSONDecoder.tender.decode(T.self, from: JSONEncoder.tender.encode(["status": "approve", "requestID": id]))
+            }
+            if checks == 2 { connections.append(AIConnection(id: UUID().uuidString, provider: codeProvider, scopes: ["ledger.read", "ledger.write"])) }
+            return try JSONDecoder.tender.decode(T.self, from: Data(#"{"status":"used"}"#.utf8))
         }
         if path.hasPrefix("v3/connections/") { connections.removeAll { path.hasSuffix($0.id) }; return try JSONDecoder.tender.decode(T.self, from: Data("{}".utf8)) }
         if path == "health" { data = Data("{\"configured\":true}".utf8) }

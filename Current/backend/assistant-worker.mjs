@@ -5,7 +5,7 @@ import { encryptedLedgerStorage } from './assistant-storage.mjs';
 import { newCloudState, publishLedger, applyAssistantChange, assistantContext, findPurchases, readAppSection, wipeCloudBankRecords, LedgerFault } from './assistant-ledger.mjs';
 import { handleMcp } from './assistant-mcp.mjs';
 import { publicPage } from './assistant-public-pages.mjs';
-import { appName, consentPage, setupPage, pageHeaders, newShortCode, shortCodePattern } from './assistant-pages.mjs';
+import { appName, consentPage, setupPage, pageHeaders, newConnectionCode, readConnectionCode } from './assistant-pages.mjs';
 
 const verifyFirebase = createFirebaseVerifier();
 const scopes = ['ledger.read', 'ledger.write'];
@@ -13,6 +13,8 @@ const authorizationScopes = [...scopes, 'offline_access'];
 const json = (body, status = 200) => Response.json(body, { status, headers: { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' } });
 const ticketPattern = /^[a-f0-9]{64}$/;
 const ownerPattern = /^[a-f0-9]{64}$/;
+const names = { chatgpt: 'ChatGPT', claude: 'Claude' };
+const codeLife = 600000;
 const digest = value => createHash('sha256').update(value).digest('hex');
 async function boundedRequest(request, limit) {
   if (!request.body) return request;
@@ -95,15 +97,28 @@ export class AssistantAuthorization {
         if (count >= (data.max ?? 100)) return json({ error: 'Try connecting later.' }, 429);
         await this.ctx.storage.put('limit', { hour, count: count + 1 }); await this.ctx.storage.setAlarm(Date.now() + 3600000); return json({ ok: true });
       }
-      // A short code only points at a request. The app still shows who is asking.
-      if (route === '/name') {
-        const current = await this.ctx.storage.get('names');
+      // A code from someone's iPhone. It stands for that account until it is used once, replaced or expired.
+      if (route === '/offer') {
+        const current = await this.ctx.storage.get('offer');
         if (current && current.expires > Date.now()) return json({ error: 'Code is in use.' }, 409);
-        await this.ctx.storage.put('names', data); await this.ctx.storage.setAlarm(data.expires); return json({ ok: true });
+        await this.ctx.storage.put('offer', { ...data, status: 'waiting' }); await this.ctx.storage.setAlarm(data.expires); return json({ ok: true });
       }
-      if (route === '/find') {
-        const current = await this.ctx.storage.get('names');
-        return current && current.expires > Date.now() ? json({ id: current.id }) : json({ error: 'That code isn’t right, or it has expired. Check it, or start again in the AI app.' }, 404);
+      if (['/check', '/redeem', '/withdraw'].includes(route)) {
+        const offer = await this.ctx.storage.get('offer'), alive = offer && offer.expires > Date.now();
+        if (route === '/redeem') {
+          if (!alive || offer.status !== 'waiting') return json({ error: 'That code isn’t right, or it has run out. Check it, or get a new one on your iPhone.' }, 404);
+          if (data.provider !== 'assistant' && data.provider !== offer.provider) return json({ error: `That code is for ${names[offer.provider]}. On your iPhone, get a code for ${names[data.provider]}.` }, 409);
+          // Nobody has confirmed who made an 'assistant', so its request goes back to the iPhone for a yes.
+          Object.assign(offer, data.provider === 'assistant' ? { status: 'approve', requestID: data.id } : { status: 'used' });
+          await this.ctx.storage.put('offer', offer); return json({ owner: offer.owner, status: offer.status });
+        }
+        if (!alive || offer.owner !== data.owner) return json({ error: 'This code has run out.' }, 404);
+        if (route === '/withdraw') { if (offer.status === 'waiting') await this.ctx.storage.deleteAll(); return json({ ok: true }); }
+        return json({ status: offer.status, requestID: offer.requestID ?? null });
+      }
+      if (route === '/latest') {
+        const previous = await this.ctx.storage.get('latest');
+        await this.ctx.storage.put('latest', data.code); await this.ctx.storage.setAlarm(Date.now() + codeLife); return json({ previous: previous ?? null });
       }
       if (route === '/create') {
         if (await this.ctx.storage.get('request')) return json({ error: 'Request already exists.' }, 409);
@@ -152,6 +167,43 @@ async function approveRequest(env, owner, id) {
   if (!granted.ok) return granted;
   return ticketCall(env, id, 'approve', { owner, epoch: snapshot.epoch, connectionID: id });
 }
+/** Makes the code a signed-in person reads off their iPhone. Asking for one is their yes to this AI. */
+async function offerCode(env, owner, provider) {
+  if (!names[provider]) return json({ error: 'Choose Claude or ChatGPT.' }, 400);
+  const snapshot = await (await ledgerCall(env, owner, 'snapshot')).json();
+  if (!snapshot.connected) return json({ error: 'Turn on sharing in Groo Money first.' }, 409);
+  const limited = await ticketCall(env, 'code-offers-' + owner, 'limit', { max: 20 });
+  if (!limited.ok) return json({ error: 'That’s a lot of codes. Wait an hour, then try again.' }, 429);
+  const expires = Date.now() + codeLife;
+  for (let attempt = 0; attempt < 4; attempt++) {
+    const code = newConnectionCode(randomBytes);
+    if (!(await ticketCall(env, 'code-' + code, 'offer', { owner, provider, expires })).ok) continue;
+    // Only the newest code works, so getting a new one also ends a code somebody else saw.
+    const { previous } = await (await ticketCall(env, 'code-latest-' + owner, 'latest', { code })).json();
+    if (previous) await ticketCall(env, 'code-' + previous, 'withdraw', { owner });
+    return json({ code, expiresAt: new Date(expires).toISOString() });
+  }
+  return json({ error: 'Try again.' }, 503);
+}
+/** The person typed their iPhone's code on the page Claude or ChatGPT opened. */
+async function useCode(request, env) {
+  const limited = await ticketCall(env, 'code-tries-' + digest(request.headers.get('CF-Connecting-IP') ?? 'unavailable'), 'limit', { max: 60 });
+  if (!limited.ok) return json({ error: 'Too many tries. Wait an hour.' }, 429);
+  const input = await body(request, 16000), code = readConnectionCode(input.code);
+  if (!ticketPattern.test(input.id ?? '')) return json({ error: 'Start again in the AI app.' }, 400);
+  if (!code) return json({ error: 'The code has 6 letters and numbers, like ABC-234.' }, 400);
+  // The browser has to be the one that started this request.
+  const pending = await ticketCall(env, input.id, 'poll', { proof: input.proof, handle: input.handle });
+  if (pending.status !== 202) return pending.ok ? json({ status: 'used' }) : pending;
+  const tries = await ticketCall(env, 'code-tries-' + input.id, 'limit', { max: 10 });
+  if (!tries.ok) return json({ error: 'Too many tries. Start again in the AI app.' }, 429);
+  const details = await (await ticketCall(env, input.id, 'describe')).json();
+  const redeemed = await ticketCall(env, 'code-' + code, 'redeem', { id: input.id, provider: details.provider });
+  if (!redeemed.ok) return redeemed;
+  const { owner, status } = await redeemed.json();
+  if (status === 'used') { const approved = await approveRequest(env, owner, input.id); if (!approved.ok) return approved; }
+  return json({ status });
+}
 // Claude's and OpenAI's reviewers have no iPhone build, so their made-up accounts can say yes on the web page.
 // Everyone else says yes in the app. With REVIEW_OWNERS unset, this doesn't exist.
 const reviewOwners = env => String(env.REVIEW_OWNERS ?? '').split(',').map(value => value.trim()).filter(value => ownerPattern.test(value));
@@ -193,17 +245,11 @@ function makeProvider(base) {
             if (!parsed.scope.includes('ledger.read') || parsed.scope.some(s => !authorizationScopes.includes(s))) return json({ error: 'Choose ledger.read and optionally ledger.write.' }, 400);
             const details = await env.OAUTH_PROVIDER.describeConsent(parsed), consent = await env.OAUTH_PROVIDER.beginConsent(parsed);
             const id = randomBytes(32).toString('hex'), proof = randomBytes(32).toString('hex'), nonce = randomBytes(24).toString('base64');
-            const provider = providerFor(parsed), expires = Date.now() + 600000;
+            const provider = providerFor(parsed), expires = Date.now() + codeLife;
             await ticketCall(env, id, 'create', { id, proofHash: digest(proof), consentHash: digest(consent.handle), details, provider, scope: parsed.scope, expires });
-            let code;
-            for (let attempt = 0; !code && attempt < 4; attempt++) {
-              const wanted = newShortCode(randomBytes);
-              if ((await ticketCall(env, 'code-' + wanted, 'name', { id, expires })).ok) code = wanted;
-            }
-            if (!code) return json({ error: 'Try connecting again.' }, 503);
             const headers = consent.headers;
             for (const [name, value] of Object.entries(pageHeaders(nonce))) headers.set(name, value);
-            return new Response(consentPage({ details, provider, id, code, proof, handle: consent.handle, nonce, review: reviewOwners(env).length > 0 }), { headers });
+            return new Response(consentPage({ details, provider, id, proof, handle: consent.handle, nonce, review: reviewOwners(env).length > 0 }), { headers });
           } catch (error) { return json({ error: error instanceof AuthorizationError ? error.description : 'Could not verify this connection request. Start again from your AI app.' }, 400); }
         }
         if (request.method === 'GET' && /^\/connect\/(claude|chatgpt)$/.test(path)) {
@@ -215,6 +261,10 @@ function makeProvider(base) {
         if (request.method === 'GET' && ['/privacy', '/terms', '/support'].includes(path)) {
           const nonce = randomBytes(24).toString('base64'), page = publicPage(path.slice(1), { publisher: env.PUBLISHER_NAME, contact: env.SUPPORT_EMAIL, base, nonce });
           return page ? new Response(page, { headers: pageHeaders(nonce) }) : json({ error: 'This page is not ready yet.' }, 404);
+        }
+        if (path === '/oauth/code' && request.method === 'POST') {
+          if (request.headers.get('Origin') !== base) return json({ error: 'Open the original sign-in page.' }, 403);
+          return useCode(request, env);
         }
         if (path === '/oauth/review' && request.method === 'POST' && reviewOwners(env).length) {
           if (request.headers.get('Origin') !== base) return json({ error: 'Open the original sign-in page.' }, 403);
@@ -273,15 +323,13 @@ function makeProvider(base) {
             if (grant) await env.OAUTH_PROVIDER.revokeGrant(grant.id, owner);
             return json({ disconnected: true });
           }
+          if (path === '/v3/codes' && request.method === 'POST') return offerCode(env, owner, (await body(request, 16000)).provider);
+          if (path.startsWith('/v3/codes/') && request.method === 'GET') {
+            const code = readConnectionCode(path.slice('/v3/codes/'.length));
+            return code ? ticketCall(env, 'code-' + code, 'check', { owner }) : json({ error: 'This code has run out.' }, 404);
+          }
           if (path.startsWith('/v3/authorize/')) {
-            let id = path.slice('/v3/authorize/'.length);
-            if (shortCodePattern.test(id)) {
-              const limited = await ticketCall(env, 'code-tries-' + owner, 'limit', { max: 30 });
-              if (!limited.ok) return limited;
-              const found = await ticketCall(env, 'code-' + id, 'find');
-              if (!found.ok) return found;
-              id = (await found.json()).id;
-            }
+            const id = path.slice('/v3/authorize/'.length);
             if (!ticketPattern.test(id)) return json({ error: 'Invalid connection code.' }, 400);
             if (request.method === 'GET') return ticketCall(env, id, 'describe');
             if (request.method === 'POST') return approveRequest(env, owner, id);

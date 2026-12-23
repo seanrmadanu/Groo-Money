@@ -36,7 +36,7 @@ This runs the AI server on your Mac with a pretend Claude and ChatGPT. Nothing r
 2. Trust its certificate in the simulator: `xcrun simctl keychain booted add-root-cert /tmp/groo-ai-cert/localhost.pem`.
 3. Add `--test-accounts-local-ai` after `--test-accounts` and run the app.
 4. For Claude, open `https://localhost:8798/claude` in the simulator's Safari. For ChatGPT, open
-   `https://localhost:8798/chatgpt` on the Mac and type its code under Enter a Code Instead.
+   `https://localhost:8798/chatgpt` on the Mac and type the code from Get My Code in the simulator.
 
 The server forgets everything when it stops.
 
