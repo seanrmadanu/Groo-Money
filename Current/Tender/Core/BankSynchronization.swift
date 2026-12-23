@@ -25,8 +25,8 @@ struct BankSyncResult {
 extension Ledger {
     /// Bank balances are authoritative for linked accounts. Cash and manual
     /// accounts are never guessed/matched by name or deducted a second time.
-    mutating func synchronizeBankAccounts(_ snapshots: [BankSnapshot], environment: String, reauthorized: Bool = false, now: Date = Date()) throws -> BankSyncResult {
-        guard environment == "production", !isDemo, snapshots.count <= 10_000,
+    mutating func synchronizeBankAccounts(_ snapshots: [BankSnapshot], environment: String, reauthorized: Bool = false, allowingTestBank: Bool = false, now: Date = Date()) throws -> BankSyncResult {
+        guard environment == (allowingTestBank ? "sandbox" : "production"), !isDemo, snapshots.count <= 10_000,
               Set(snapshots.map(\.id)).count == snapshots.count,
               snapshots.allSatisfy({ !$0.id.isEmpty && !$0.name.isEmpty && $0.retrievedAt <= now.addingTimeInterval(300) &&
                   ($0.availableCents?.magnitude ?? 0) <= 99_999_999_999 && ($0.currentCents?.magnitude ?? 0) <= 99_999_999_999 }) else { throw LedgerError.invalidBackup }

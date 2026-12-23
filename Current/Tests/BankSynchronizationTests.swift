@@ -105,6 +105,21 @@ final class BankSynchronizationTests: XCTestCase {
         ledger.removeExpense(id: expense.id)
         XCTAssertEqual(ledger.accounts[0].available, 8_000)
     }
+    func testTestLoginsAcceptOnlyTheTestBank() throws {
+        var ledger = Ledger.empty()
+        XCTAssertThrowsError(try ledger.synchronizeBankAccounts([snapshot()], environment: "production", allowingTestBank: true, now: date))
+        XCTAssertTrue(ledger.accounts.isEmpty)
+        let result = try ledger.synchronizeBankAccounts([snapshot()], environment: "sandbox", allowingTestBank: true, now: date)
+        XCTAssertEqual(result.added, 1)
+        XCTAssertEqual(ledger.accounts[0].bankAccountKey?.hasPrefix("sandbox:"), true)
+    }
+    func testOnlyTheReservedTestDomainIsATestLogin() {
+        XCTAssertTrue(TestLogin.matches("friend1@friends.groomoney.example"))
+        XCTAssertTrue(TestLogin.matches("Friend1@Friends.GrooMoney.Example"))
+        for email in ["", "friend1@gmail.com", "friends.groomoney.example", "a@friends.groomoney.example.com", "a@notfriends.groomoney.example"] {
+            XCTAssertFalse(TestLogin.matches(email), email)
+        }
+    }
     func testInvalidProviderDataIsRejectedBeforeAnyMutation() throws {
         var ledger = Ledger.empty()
         XCTAssertThrowsError(try ledger.synchronizeBankAccounts([snapshot(), snapshot()], environment: "production", now: date))
