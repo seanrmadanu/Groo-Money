@@ -588,15 +588,6 @@ struct ShoppingView: View {
             .pullToRefresh(.planning)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } }
-                ToolbarItemGroup(placement: .keyboard) {
-                    Spacer()
-                    Button { focusedInput = nil } label: {
-                        Image(systemName: "keyboard.chevron.compact.down")
-                            .frame(minWidth: 44, minHeight: 44)
-                    }
-                    .accessibilityLabel("Hide keyboard")
-                    .accessibilityIdentifier("shopping-hide-keyboard")
-                }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {
                         focusedInput = nil
@@ -607,9 +598,26 @@ struct ShoppingView: View {
                     .contextMenu { Button("Choose label photo", systemImage: "photo") { focusedInput = nil; choosingPhoto = true } }
                 }
             }
+            // Not a keyboard toolbar: that is an invisible strip across the screen, and it blocked taps on Add to Cart.
+            .safeAreaInset(edge: .bottom, alignment: .trailing, spacing: 0) {
+                if focusedInput != nil {
+                    Button { focusedInput = nil } label: {
+                        Image(systemName: "keyboard.chevron.compact.down")
+                            .frame(width: 48, height: 44)
+                            .background(.regularMaterial, in: Capsule())
+                            .contentShape(Capsule())
+                    }
+                    .buttonStyle(.plain).foregroundStyle(Ink.heading)
+                    .padding(.trailing, 16).padding(.vertical, 6)
+                    .accessibilityLabel("Hide keyboard")
+                    .accessibilityIdentifier("shopping-hide-keyboard")
+                }
+            }
             .onChange(of: itemName) { _, _ in savedCartID = nil }
             .onChange(of: amount) { _, _ in savedCartID = nil }
             .onChange(of: quantity) { _, _ in savedCartID = nil }
+            // Otherwise the number keyboard comes back after the menu, over the budget check and Add to Cart.
+            .onChange(of: categoryID) { _, _ in focusedInput = nil }
             .photosPicker(isPresented: $choosingPhoto, selection: $photo, matching: .images)
             .onChange(of: photo) { _, item in Task {
                 do { if let data = try await item?.loadTransferable(type: Data.self) { await scan(data) } }

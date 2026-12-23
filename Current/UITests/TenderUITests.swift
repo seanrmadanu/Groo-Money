@@ -308,6 +308,13 @@ final class TenderUITests: XCTestCase {
         nova.tap(); waitForNova("Off")
         XCTAssertTrue(dock.buttons["Home"].isSelected)
     }
+    func testNovaTurnsItselfOffWhenNobodySpeaks() {
+        app.terminate(); app.launchArguments = ["--ui-testing", "--nova-silence-test"]; app.launch()
+        XCTAssertTrue(nova.waitForExistence(timeout: 15))
+        nova.tap()
+        XCTAssertTrue(app.staticTexts["I didn’t hear a request. Tap Nova to try again."].waitForExistence(timeout: 10))
+        waitForNova("Off")
+    }
     func testSwipingUpOnNovaOpensChatAndClosingRestoresNova() {
         tap(dock.buttons["Budgets"])
         swipeNova(up: 70)
@@ -659,14 +666,20 @@ final class TenderUITests: XCTestCase {
         let allow = XCUIApplication(bundleIdentifier: "com.apple.springboard").buttons["Allow"]
         if allow.waitForExistence(timeout: 3) { allow.tap() }
         XCTAssertTrue(app.buttons["ai-keep-online"].waitForExistence(timeout: 5))
-        tap(app.buttons["ai-check-pending-reminders"])
-        XCTAssertTrue(app.staticTexts["1 scheduled test reminders"].waitForExistence(timeout: 5))
+        waitForPendingReminders(1)
         tap(app.buttons["ai-keep-online"])
         saveScreen("Choose which budget to keep")
         app.buttons.matching(identifier: "ai-confirm-keep").firstMatch.tap()
         XCTAssertTrue(app.buttons["ai-keep-online"].waitForNonExistence(timeout: 8))
-        tap(app.buttons["ai-check-pending-reminders"])
-        XCTAssertTrue(app.staticTexts["0 scheduled test reminders"].waitForExistence(timeout: 5))
+        waitForPendingReminders(0)
+    }
+    /// The count is read once per tap, and iOS updates its list in the background.
+    private func waitForPendingReminders(_ count: Int, file: StaticString = #filePath, line: UInt = #line) {
+        for _ in 0..<5 {
+            tap(app.buttons["ai-check-pending-reminders"], file: file, line: line)
+            if app.staticTexts["\(count) scheduled test reminders"].waitForExistence(timeout: 2) { return }
+        }
+        XCTFail("Expected \(count) pending, saw \(app.staticTexts["ai-pending-count"].label)", file: file, line: line)
     }
     func testExpensePaidFromOpensOfflineAccountNotice() {
         tap(app.buttons["Record Purchase"])
@@ -1369,8 +1382,10 @@ final class TenderUITests: XCTestCase {
         app.pickerWheels.firstMatch.adjust(toPickerWheelValue: "2")
         tap(app.buttons["Category, Choose an envelope"])
         tap(app.collectionViews.buttons["Food & coffee"])
-        XCTAssertTrue(app.staticTexts["Cash after purchase & bills, $95.00"].exists)
+        XCTAssertTrue(app.staticTexts["Cash after purchase & bills, $95.00"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
         tap(app.buttons["shopping-add-cart"])
+        XCTAssertTrue(app.staticTexts["shopping-cart-confirmation"].waitForExistence(timeout: 5), "Add to Cart missed the tap")
         tap(app.buttons["shopping-record-purchase"])
         XCTAssertEqual(app.textFields["Amount (USD)"].value as? String, "5.00")
         tap(app.navigationBars.buttons["Save"])
@@ -1383,6 +1398,22 @@ final class TenderUITests: XCTestCase {
         XCTAssertTrue(donut.staticTexts["2 × each · Purchased"].exists)
         accounts(); tap(app.buttons["account-Checking"])
         XCTAssertTrue(app.staticTexts["Available balance, $95.00"].exists)
+    }
+    func testAddToCartWorksWithTheNumberKeyboardOpen() {
+        accounts(); addAccount("Checking", "100.00")
+        dock.buttons["Home"].tap(); openShoppingFromQuickAccess()
+        tap(app.buttons["Category, Choose an envelope"])
+        tap(app.collectionViews.buttons["Food & coffee"])
+        // The price comes last, so the keyboard is still open below the budget check.
+        enter("shopping-unit-price", "2.50")
+        XCTAssertTrue(app.keyboards.firstMatch.exists)
+        tap(app.buttons["shopping-hide-keyboard"])
+        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
+        tap(app.textFields["shopping-unit-price"])
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
+        saveScreen("Shopping with the number keyboard open")
+        tap(app.buttons["shopping-add-cart"])
+        XCTAssertTrue(app.staticTexts["shopping-cart-confirmation"].waitForExistence(timeout: 5), "Add to Cart missed the tap")
     }
     func testTypedShoppingPlanPrefillsAndStaysReviewable() {
         dock.buttons["Groceries"].tap(); tap(app.buttons["Add grocery item"])
