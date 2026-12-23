@@ -60,11 +60,13 @@ struct HomeGlance: View {
                 page = nil
                 Task { page = chosen }
             }
-            if pages.count > 1 { HStack(spacing: 5) {
-                ForEach(pages, id: \.self) { item in
-                    Capsule().fill(Ink.heading.opacity(item == page ? 0.9 : 0.35)).frame(width: item == page ? 14 : 5, height: 5)
-                }
-            }.accessibilityHidden(true) }
+            if pages.count > 1 {
+                HStack(spacing: 5) {
+                    ForEach(pages, id: \.self) { item in
+                        Capsule().fill(Ink.heading.opacity(item == page ? 0.9 : 0.35)).frame(width: item == page ? 14 : 5, height: 5)
+                    }
+                }.accessibilityHidden(true)
+            }
         }
         .onAppear { touching = false }
         .task(id: Turn(moves: moves, pages: pages)) { await takeTurns(pages) }
