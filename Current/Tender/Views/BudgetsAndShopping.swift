@@ -610,6 +610,8 @@ struct ShoppingView: View {
             .onChange(of: itemName) { _, _ in savedCartID = nil }
             .onChange(of: amount) { _, _ in savedCartID = nil }
             .onChange(of: quantity) { _, _ in savedCartID = nil }
+            // Otherwise the number keyboard comes back after the menu, over the budget check and Add to Cart.
+            .onChange(of: categoryID) { _, _ in focusedInput = nil }
             .photosPicker(isPresented: $choosingPhoto, selection: $photo, matching: .images)
             .onChange(of: photo) { _, item in Task {
                 do { if let data = try await item?.loadTransferable(type: Data.self) { await scan(data) } }

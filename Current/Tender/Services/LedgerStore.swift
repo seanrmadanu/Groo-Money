@@ -16,6 +16,7 @@ final class LedgerStore {
     var cloudConflict: CloudLedgerSnapshot?
     var pendingAIAuthorization: String?
     @ObservationIgnored var cloudSyncTask: Task<Void, Never>?
+    @ObservationIgnored private var reminderRefresh: Task<Void, Never>?
     @ObservationIgnored var cloudSyncInProgress = false
     @ObservationIgnored var cloudSyncWaiters: [CheckedContinuation<Void, Never>] = []
     private var bankPreferenceSuffix: String { accountScope.map { "." + $0 } ?? "" }
@@ -294,10 +295,20 @@ final class LedgerStore {
         }
     }
     func attachmentURL(_ name: String) -> URL { root.appending(path: "Attachments").appending(path: (name as NSString).lastPathComponent) }
+    /// Refreshes run one at a time. Overlapping ones could put back reminders that a newer change had just removed.
     func refreshReminders() async {
         #if DEBUG
         if ProcessInfo.processInfo.arguments.contains("--ui-testing") && !ProcessInfo.processInfo.arguments.contains("--ai-reminder-test") { return }
         #endif
+        let previous = reminderRefresh
+        let refresh = Task {
+            await previous?.value
+            await scheduleReminders()
+        }
+        reminderRefresh = refresh
+        await refresh.value
+    }
+    private func scheduleReminders() async {
         let trace = TenderTrace.begin(.reminders)
         var outcome = TenderTraceOutcome.success
         defer { trace.end(outcome) }
