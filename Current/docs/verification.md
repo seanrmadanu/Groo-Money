@@ -16,7 +16,7 @@ Validation: final simulator-target build passed in Current/build/oct23-firebase-
 
 Normal launch shows the engraved login page with email/Google/Apple/phone options. This is a SETUP-REQUIRED UI foundation, not working authentication: provider actions display unavailable status, no credentials are collected, and there is no path into Home yet. Legacy ledger loading and automatic network refresh do not start. Existing files/credentials are preserved until explicit reset. Prior working personal app: 37f14da.
 
-Settings → Reset App reuses confirmed backup/deletion and remote bank revoke logic, clears preferences and returns to login on success. Busy email/bank operations block deletion. It does not delete external backups or Google grants. Settings is currently gated by the unfinished auth integration.
+Settings → Privacy & Delete Data → Reset App reuses confirmed backup/deletion and remote bank revoke logic, clears preferences and returns to login on success. Busy email/bank operations block deletion. It does not delete external backups or Google grants. Settings is currently gated by the unfinished auth integration.
 
 Build-only verification passed: Current/build/oct23-login-reset-final-build.log. No functional/device/reset/auth tests or installs. Full account-service configuration, session handling and per-user bank/local data isolation remain required. Recommended Firebase setup and implementation checklist: Current/docs/account-login.md. No paid services enabled, no data erased and no deployment. Merged untouched.
 

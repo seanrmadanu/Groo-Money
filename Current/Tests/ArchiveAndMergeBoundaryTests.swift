@@ -25,6 +25,19 @@ final class ArchiveRelationshipBoundaryTests: XCTestCase {
         XCTAssertTrue(ledger.archivedItems?.expenses.isEmpty == true)
     }
 
+    func testArchivedItemCountFollowsArchiveAndRestore() throws {
+        var ledger = fixture()
+        XCTAssertEqual(ledger.archivedItemCount, 0)
+        let expense = Expense(merchant: "Synthetic purchase", amount: 250, categoryID: ledger.categories[0].id, accountID: ledger.accounts[0].id)
+        try ledger.record(expense)
+        ledger.archiveExpense(expense.id)
+        XCTAssertEqual(ledger.archivedItemCount, 1)
+        try ledger.restoreExpense(expense.id)
+        XCTAssertEqual(ledger.archivedItemCount, 0)
+        ledger.accounts[0].isArchived = true
+        XCTAssertEqual(ledger.archivedItemCount, 1)
+    }
+
     func testRestoringOldExpenseDoesNotOverwriteGroceryRelinkedToNewPurchase() throws {
         var ledger = fixture()
         let old = Expense(merchant: "Old", amount: 250, categoryID: ledger.categories[0].id, accountID: ledger.accounts[0].id)

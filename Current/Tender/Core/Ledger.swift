@@ -649,3 +649,13 @@ extension Ledger {
         return ledger
     }
 }
+
+public extension Ledger {
+    /// Everything the Archive page can restore.
+    var archivedItemCount: Int {
+        let items = archivedItems.map { $0.envelopes.count + $0.expenses.count + $0.recurring.count + $0.groceries.count } ?? 0
+        let fixed = (fixedExpenses ?? []).filter { $0.archivedAt != nil }.count
+        let monthly = (monthlyFixedExpenses ?? [:]).values.reduce(0) { $0 + $1.filter { $0.archivedAt != nil }.count }
+        return items + fixed + monthly + accounts.filter { $0.isArchived == true }.count
+    }
+}

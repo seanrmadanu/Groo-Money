@@ -1,55 +1,53 @@
 import SwiftUI
 import UniformTypeIdentifiers
 import QuickLook
+import UserNotifications
 enum SettingsRoute: Hashable { case profile, aiConnections, accounts, updates, archive, backup, privacy }
 
 struct SettingsView: View {
     @Environment(AccountAuth.self) private var auth
-    @State private var resetting = false
-    @State private var previewingLoadingScreen = false
     @Environment(LedgerStore.self) private var store
+    @AppStorage(QuickActionsIntent.setupKey) private var shortcutReady = false
+    @State private var previewingLoadingScreen = false
     var body: some View {
+        let ledger = store.ledger
+        let mailboxes = (ledger.subscriptionMailboxes ?? []).count
         PaperForm {
             Section {
                 NavigationLink { ProfileSettingsView() } label: { ProfileIdentityHeader() }
                     .accessibilityIdentifier("profile-settings-header")
                     .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 16))
-            }.paperListRows()
-            Section(caps: "Signed in") {
-                Text(auth.email)
                 if auth.sessionExpired { SignInExpiredNotice() }
-                SignOutRow()
                 #if DEBUG && targetEnvironment(simulator)
                 if TestAccounts.isOn { TestAccountsWaiting() }
                 #endif
             }.paperListRows()
             Section(caps: "Your money") {
-                NavigationLink { AccountForm() } label: { Label("Accounts & Cash Wallet", systemImage: "wallet.bifold").labelStyle(SettingsIconStyle(tile: 0x3F7A4E)) }
-                NavigationLink { EmailSubscriptionsView() } label: { Label("Subscription Emails", systemImage: "envelope").labelStyle(SettingsIconStyle(tile: 0x35705F)) }
-                NavigationLink { AIConnectionsView() } label: { Label("AI Connections", systemImage: "sparkles").labelStyle(SettingsIconStyle(tile: 0x4E7566)) }.accessibilityIdentifier("ai-connections-settings")
+                SettingsRow("Accounts & Cash Wallet", icon: "wallet.bifold", tile: 0x3F7A4E, value: ledger.activeAccounts.isEmpty ? nil : "\(ledger.activeAccounts.count)") { AccountForm() }
+                SettingsRow("Bank Updates & Reminders", icon: "arrow.triangle.2.circlepath", tile: 0x6B7336, value: ledger.appPreferences?.remindersEnabled ?? true ? "On" : "Off") { UpdateSettingsView() }
+                SettingsRow("Subscription Emails", icon: "envelope", tile: 0x35705F, value: mailboxes == 0 ? "Off" : "\(mailboxes)") { EmailSubscriptionsView() }
             }.paperListRows()
-            Section(caps: "Preferences") {
-                NavigationLink { ProfileSettingsView() } label: { Label("Profile", systemImage: "person.crop.square").labelStyle(SettingsIconStyle(tile: 0x5A6E62)) }
-                    .accessibilityIdentifier("profile-settings")
-                NavigationLink { UpdateSettingsView() } label: { Label("Bank Updates & Reminders", systemImage: "arrow.triangle.2.circlepath").labelStyle(SettingsIconStyle(tile: 0x6B7336)) }
-                NavigationLink { ShortcutSettingsView() } label: { Label("Quick Actions Shortcut", systemImage: "hand.tap").labelStyle(SettingsIconStyle(tile: 0x2C6A64)) }
-                NavigationLink { NovaSettingsView() } label: { Label("Hey Nova", systemImage: "waveform.circle").labelStyle(SettingsIconStyle(tile: 0x44695A)) }
+            Section(caps: "Nova & AI") {
+                SettingsRow("Hey Nova", icon: "waveform.circle", tile: 0x44695A) { NovaSettingsView() }
                     .accessibilityIdentifier("nova-settings")
-                Button { previewingLoadingScreen = true } label: { Label("Preview Loading Screen", systemImage: "eye").labelStyle(SettingsIconStyle(tile: 0x5C8052)) }
-                    .accessibilityIdentifier("preview-loading-screen")
+                SettingsRow("AI Connections", icon: "sparkles", tile: 0x4E7566, value: store.cloudState.enabled ? "On" : "Off") { AIConnectionsView() }
+                    .accessibilityIdentifier("ai-connections-settings")
+                SettingsRow("Quick Actions Shortcut", icon: "hand.tap", tile: 0x2C6A64, value: shortcutReady ? nil : "Set up") { ShortcutSettingsView() }
             }.paperListRows()
             Section(caps: "Your data") {
-                NavigationLink { ArchiveSettingsView() } label: { Label("Archive", systemImage: "archivebox").labelStyle(SettingsIconStyle(tile: 0x5A6E62)) }
-                NavigationLink { BackupSettingsView() } label: { Label("Backup & Restore", systemImage: "icloud").labelStyle(SettingsIconStyle(tile: 0x35705F)) }
-                NavigationLink { PrivacySettingsView() } label: { Label("Privacy & Delete Data", systemImage: "lock.shield").labelStyle(SettingsIconStyle(tile: 0x3A5145)) }
-                Button(role: .destructive) { resetting = true } label: { Label("Reset App", systemImage: "arrow.counterclockwise").labelStyle(SettingsIconStyle(tile: 0xA0524A)) }
-                if store.ledger.isDemo { NavigationLink("Review Old Sample Data") { SampleCleanupView() } }
+                SettingsRow("Archive", icon: "archivebox", tile: 0x5A6E62, value: ledger.archivedItemCount == 0 ? nil : "\(ledger.archivedItemCount)") { ArchiveSettingsView() }
+                SettingsRow("Backup & Restore", icon: "icloud", tile: 0x35705F) { BackupSettingsView() }
+                SettingsRow("Privacy & Delete Data", icon: "lock.shield", tile: 0x3A5145) { PrivacySettingsView() }
+                if ledger.isDemo { NavigationLink("Review Old Sample Data") { SampleCleanupView() } }
             }.paperListRows()
-            Section {
+            Section(caps: "About") {
+                Button { previewingLoadingScreen = true } label: { Label("Preview Loading Screen", systemImage: "eye").labelStyle(SettingsIconStyle(tile: 0x5C8052)) }
+                    .accessibilityIdentifier("preview-loading-screen")
                 LabeledContent("Version", value: "\(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "—") (\(Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "—"))")
                     .accessibilityElement(children: .combine)
                     .accessibilityIdentifier("installed-app-version")
             }.paperListRows()
+            Section { SignOutRow() }.paperListRows()
         }.paperForm().paperTitle("Settings")
             .pullToRefresh(.settings)
             .task { await auth.loadProfileIfNeeded() }
@@ -63,7 +61,27 @@ struct SettingsView: View {
                             .accessibilityIdentifier("dismiss-loading-preview")
                     }
             }
-            .sheet(isPresented: $resetting) { NavigationStack { PrivacySettingsView(resetApp: true).toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { resetting = false } } } } }
+    }
+}
+
+/// One row on the main Settings page. VoiceOver reads the name first, then what it is set to.
+private struct SettingsRow<Destination: View>: View {
+    let title: String
+    let icon: String
+    let tile: UInt32
+    var value: String?
+    @ViewBuilder let destination: () -> Destination
+    init(_ title: String, icon: String, tile: UInt32, value: String? = nil, @ViewBuilder destination: @escaping () -> Destination) {
+        self.title = title; self.icon = icon; self.tile = tile; self.value = value; self.destination = destination
+    }
+    var body: some View {
+        NavigationLink(destination: destination) {
+            HStack {
+                Label(title, systemImage: icon).labelStyle(SettingsIconStyle(tile: tile))
+                Spacer(minLength: 8)
+                if let value { Text(value).foregroundStyle(Ink.muted).lineLimit(1) }
+            }
+        }.accessibilityLabel(title).accessibilityValue(value ?? "")
     }
 }
 
@@ -75,7 +93,7 @@ private struct SignOutRow: View {
     @State private var syncFailed = false
     private var updating: Bool { store.gmail.busy || store.bankUpdating || store.bankMaintenance }
     var body: some View {
-        Button("Sign Out", role: .destructive) { syncFailed = false; confirming = true }.foregroundStyle(Ink.danger)
+        Button(role: .destructive) { syncFailed = false; confirming = true } label: { Text("Sign Out").fontWeight(.semibold).frame(maxWidth: .infinity) }.foregroundStyle(Ink.danger)
             .disabled(auth.busy || syncing || updating).accessibilityIdentifier("sign-out")
             .confirmationDialog(store.hasUnsyncedChanges ? "Some changes aren’t in your cloud copy yet" : "Sign out of \(AppName.text)?", isPresented: $confirming, titleVisibility: .visible) {
                 if store.hasUnsyncedChanges {
@@ -122,13 +140,11 @@ private struct NovaSettingsView: View {
 
 struct UpdateSettingsView: View {
     @Environment(LedgerStore.self) private var store
+    @Environment(\.scenePhase) private var phase
+    @Environment(\.openURL) private var openURL
+    @State private var permission: UNAuthorizationStatus?
     var body: some View {
         PaperForm {
-            Section {
-                Text("Bank balances and activity update automatically when you open \(AppName.text), every five minutes while it is active, and after the internet reconnects. Banks can take time to post changes.")
-                BankSyncStatusView()
-                Text("Without internet, \(AppName.text) keeps your last saved information and shows when it was updated.").font(.footnote)
-            } header: { SectionTitle("Bank freshness") }
             Section {
                 Toggle("Shopping & recurring reminders", isOn: Binding(get: { store.ledger.appPreferences?.remindersEnabled ?? true }, set: { value in
                     let saved = store.update { ledger in
@@ -137,11 +153,31 @@ struct UpdateSettingsView: View {
                     }
                     if saved { Task { await store.refreshReminders() } }
                 })).accessibilityIdentifier("app-reminders-enabled")
-                Text("Shopping reminders arrive one hour before the time you confirm. Subscription and trial reminders arrive at 9 AM on the day you choose. \(AppName.text) schedules the nearest 60 future reminders.")
-                Button("Enable Notifications") { Task { _ = await store.enableReminders(); await store.refreshReminders() } }
+                switch permission {
+                case nil: EmptyView()
+                case .notDetermined:
+                    Button("Enable Notifications") { Task { _ = await store.enableReminders(); await store.refreshReminders(); await checkPermission() } }
+                case .denied:
+                    Text("Notifications are off for \(AppName.text), so reminders can’t appear.").font(.footnote).foregroundStyle(Ink.warning)
+                    Button("Open iPhone Settings") {
+                        if let url = URL(string: UIApplication.openNotificationSettingsURLString) { openURL(url) }
+                    }
+                default: LabeledContent("Notifications", value: "Allowed")
+                }
             } header: { SectionTitle("Reminders") }
+              footer: { Text("Shopping reminders arrive 1 hour before the time you confirm. Subscription and trial reminders arrive at 9 AM on the day you choose. Up to 60 upcoming reminders are scheduled at a time.") }
+            Section {
+                if store.hasBankAccounts || store.hasPendingBankImport || store.bankMessage != nil { BankSyncStatusView() }
+                else { Text("No bank connected").foregroundStyle(Ink.muted) }
+            } header: { SectionTitle("Bank updates") }
+              footer: { Text("Updates when you open \(AppName.text), every 5 minutes while it’s open, and when you’re back online. Banks can take time to post changes. Offline, you see your last saved information.") }
         }.paperForm().navigationTitle("Updates & Reminders")
             .pullToRefresh(.accounts)
+            // Runs again when people come back from iPhone Settings.
+            .task(id: phase) { if phase == .active { await checkPermission() } }
+    }
+    private func checkPermission() async {
+        permission = await UNUserNotificationCenter.current().notificationSettings().authorizationStatus
     }
 }
 struct ShortcutSettingsView: View {
@@ -193,7 +229,7 @@ struct BackupSettingsView: View {
                 }
                 Button("Restore Backup", systemImage: "icloud.and.arrow.down") { importer = true }.disabled(store.bankUpdating)
                 if let saved { Text(saved).font(.footnote) }
-            } footer: { Text("Choose iCloud Drive in the Files sheet. The complete backup includes receipts and photos. Saving is manual; this free-team build does not enable an iCloud container or automatic synchronization. Restoring requires bank reauthorization before updates resume.") }
+            } footer: { Text("A complete backup includes receipts and photos. Save it to iCloud Drive or anywhere in Files. Backups aren’t automatic. After restoring, reconnect your bank to resume updates.") }
             Section {
                 DisclosureGroup("Export for analysis") {
                     Button("Ledger JSON") { do { prepare(try JSONEncoder.tender.encode(store.ledger), name: "\(AppName.text)-Ledger.json", type: .json) } catch { store.error = "Could not create export." } }
@@ -201,7 +237,7 @@ struct BackupSettingsView: View {
                     Button("Weekly Summary") { prepare(Data(store.summary(days: 7).utf8), name: "\(AppName.text)-Weekly.txt", type: .plainText) }
                     Button("Monthly Summary") { prepare(Data(store.summary().utf8), name: "\(AppName.text)-Monthly.txt", type: .plainText) }
                 }
-            } footer: { Text("Analysis exports omit attachment files. Exports contain financial information; bank access tokens are never included.") }
+            } footer: { Text("These leave out receipts and photos. They contain your financial information, but never your bank login.") }
         }.paperForm().navigationTitle("Backup & Restore")
             .pullToRefresh(.ledger)
             .fileExporter(isPresented: $exporter, document: document, contentType: type, defaultFilename: filename) { result in
@@ -222,48 +258,88 @@ struct BackupSettingsView: View {
     private func prepare(_ data: Data, name: String, type: UTType) { document = ExportDocument(data: data); filename = name; self.type = type; exporter = true }
 }
 struct PrivacySettingsView: View {
-    var resetApp = false
+    private enum Removal {
+        case bank, everything, reset
+        var title: String {
+            switch self {
+            case .bank: "Wipe My Bank Information"
+            case .everything: "Delete All My \(AppName.text) Data"
+            case .reset: "Reset App"
+            }
+        }
+        var question: String {
+            switch self {
+            case .bank: "Wipe bank data and revoke access?"
+            case .everything: "Delete all \(AppName.text) data and revoke bank access?"
+            case .reset: "Reset \(AppName.text)?"
+            }
+        }
+        var consequences: String {
+            switch self {
+            case .bank: "Removes linked accounts, their expense records, imported activity and local recovery copies. Backups you exported stay in Files."
+            case .everything: "Removes bank information, manual records, photos, email suggestions and Gmail access on this device. To remove Gmail access entirely, also revoke it in your Google Account. Backups you exported stay in Files."
+            case .reset: "Deletes everything in \(AppName.text) on this iPhone, including receipts, preferences and notifications, revokes bank access and signs you out. Your online account stays, so you can sign in again and start fresh. Backups you exported stay in Files."
+            }
+        }
+    }
     @Environment(LedgerStore.self) private var store
-    @State private var bankOnly = true
+    @State private var removal = Removal.bank
     @State private var confirm = false
     @State private var exporter = false
     @State private var busy = false
     @State private var document = ExportDocument(data: Data())
     @State private var message: String?
-    private var remoteAccessUnknown: Bool { !store.isAccountLedger && BankConfiguration.load() == nil && (resetApp || store.ledger.accounts.contains { $0.bankAccountKey != nil }) }
+    private var blocked: Bool { busy || store.bankUpdating || store.gmail.busy }
+    private var remoteAccessUnknown: Bool { !store.isAccountLedger && BankConfiguration.load() == nil && (removal == .reset || store.ledger.accounts.contains { $0.bankAccountKey != nil }) }
     var body: some View {
         PaperForm {
-            Section(caps: "Protection") {
-                Text("Bank credentials stay in the encrypted backend vault. Device access uses Keychain, and ledger and receipt files use iOS file protection. Photo recognition and \(AppName.text)’s dictation run on device.")
-                Text("AI Connections is optional. Approved assistants can use your shared app information, including bank names and balances. Bank account/card numbers and connection credentials are excluded from AI tools. Receipt and profile-photo files stay on this device. Your exported backups follow your own storage settings.").font(.footnote)
-                Text("Weather on Home is optional. If you allow location, your approximate location is sent only to the National Weather Service while the app is open, and isn’t saved on this device.").font(.footnote)
-            }
             Section {
-                if !resetApp { Button("Wipe My Bank Information", role: .destructive) { bankOnly = true; confirm = true }.disabled(busy || store.bankUpdating || store.gmail.busy) }
-                Button(resetApp ? "Reset App" : "Delete All My \(AppName.text) Data", role: .destructive) { bankOnly = false; confirm = true }.disabled(busy || store.bankUpdating || store.gmail.busy)
-                if resetApp { Text("Forgets your saved \(AppName.text) login, clears all local \(AppName.text) accounts, ledgers, receipts, credentials, preferences and notifications, revokes saved bank connections, and returns to the login page. You will need to sign in again. Exported backups remain in Files. Your online Firebase account remains; you can sign in again to start a fresh local ledger.").font(.footnote) }
+                protection("On this iPhone", icon: "lock", tile: 0x3A5145, "Bank credentials stay in the encrypted backend vault. Device access uses Keychain, and ledger and receipt files use iOS file protection. Photo recognition and \(AppName.text)’s dictation run on device. Your exported backups follow your own storage settings.")
+                protection("What connected AI can see", icon: "sparkles", tile: 0x4E7566, "AI Connections is optional. Approved assistants can use your shared app information, including bank names and balances. Bank account/card numbers and connection credentials are excluded from AI tools. Receipt and profile-photo files stay on this device.")
+                protection("Weather and location", icon: "cloud.sun", tile: 0x35705F, "Weather on Home is optional. If you allow location, your approximate location is sent only to the National Weather Service while the app is open, and isn’t saved on this device.")
+            } header: { SectionTitle("How your data is protected") }
+            Section {
+                removalRow(.bank, "Disconnects your banks and removes their accounts and activity.").accessibilityIdentifier("wipe-bank-information")
+                removalRow(.everything, "Also removes purchases you added, photos and email suggestions.").accessibilityIdentifier("delete-all-data")
+                removalRow(.reset, "Deletes your data, removes your saved login and goes back to sign in.").accessibilityIdentifier("reset-app")
                 if remoteAccessUnknown { Text("No connection credentials are saved. Deletion can remove device data, but cannot verify or revoke old remote bank access.").font(.footnote).foregroundStyle(Ink.warning) }
                 if busy { ProgressView("Revoking bank access and deleting data…") }
+                else if blocked { Text("You can delete data when the current update finishes.").font(.footnote).foregroundStyle(Ink.muted) }
                 if let message { Text(message).font(.footnote) }
-            } footer: { Text("Bank wipe revokes saved bank connections and removes linked accounts, their expense records, imported activity and local recovery copies. Delete All also removes manual records, photos, email suggestions and Gmail credentials on this device. Revoke Google access in your Google Account to remove the grant entirely. Reset signs you out; it does not delete your Firebase account. Independently exported backups remain yours to delete in Files.") }
-        }.paperForm().navigationTitle(resetApp ? "Reset App" : "Privacy & Delete Data")
+            } header: { SectionTitle("Delete or reset") }
+              footer: { Text("You can save a backup first. You’ll always be asked before anything is deleted.") }
+        }.paperForm().navigationTitle("Privacy & Delete Data")
             .pullToRefresh(.settings)
-            .onAppear { if resetApp { bankOnly = false } }
-            .confirmationDialog(remoteAccessUnknown ? "Delete device data? Old remote bank access cannot be revoked without connection settings." : bankOnly ? "Wipe bank data and revoke access?" : "Delete all \(AppName.text) data and revoke bank access?", isPresented: $confirm, titleVisibility: .visible) {
+            .confirmationDialog(remoteAccessUnknown ? "Delete device data? Old remote bank access cannot be revoked without connection settings." : removal.question, isPresented: $confirm, titleVisibility: .visible) {
                 Button("Save Backup, Then Delete", role: .destructive) {
                     do { document = ExportDocument(data: try store.completeBackup()); exporter = true }
                     catch { store.error = "Backup could not be prepared. No data has been deleted." }
                 }
                 Button("Delete Without a Backup", role: .destructive) { Task { await erase() } }
                 Button("Cancel", role: .cancel) {}
-            }
+            } message: { Text(removal.consequences) }
             .fileExporter(isPresented: $exporter, document: document, contentType: .json, defaultFilename: "\(AppName.text)-Before-Deletion.json") { result in
                 if case .success = result { Task { await erase() } }
                 else { message = "Backup was not saved. No deletion was performed." }
             }
     }
+    private func protection(_ title: String, icon: String, tile: UInt32, _ detail: String) -> some View {
+        DisclosureGroup { Text(detail).font(.footnote).foregroundStyle(Ink.muted) } label: {
+            Label(title, systemImage: icon).labelStyle(SettingsIconStyle(tile: tile))
+        }
+    }
+    private func removalRow(_ choice: Removal, _ detail: String) -> some View {
+        Button(role: .destructive) { removal = choice; confirm = true } label: {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(choice.title).foregroundStyle(Ink.danger)
+                Text(detail).font(.footnote).foregroundStyle(Ink.muted)
+            }.frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).multilineTextAlignment(.leading)
+        }.disabled(blocked)
+    }
     private func erase() async {
         guard !busy, !store.bankUpdating, !store.gmail.busy else { return }
+        // The choice can't change once deletion starts, even though this screen stays open.
+        let bankOnly = removal == .bank, resetApp = removal == .reset
         busy = true; store.bankMaintenance = true; defer { busy = false; store.bankMaintenance = false }
         do {
             let unknown = remoteAccessUnknown
@@ -288,58 +364,70 @@ struct ArchiveSettingsView: View {
     @Environment(LedgerStore.self) private var store
     var body: some View {
         let fixedMonths = (store.ledger.monthlyFixedExpenses ?? [:]).filter { $0.value.contains { $0.archivedAt != nil } }
+        let archived = store.ledger.archivedItems
+        let fixedNow = (store.ledger.fixedExpenses ?? []).filter { $0.archivedAt != nil }
+        let cards = store.ledger.accounts.filter { $0.isArchived == true }
         List {
+            if store.ledger.archivedItemCount == 0 {
+                Section { Text("Nothing in your archive").foregroundStyle(Ink.muted).accessibilityIdentifier("archive-empty") }.paperListRows()
+            }
             Section { Text("Restore items you removed from \(AppName.text). Restoring a manual expense reapplies its balance deduction only while its original balance snapshot is still current.").font(.footnote) }
-            Section(caps: "Envelopes") {
-                ForEach(store.ledger.archivedItems?.envelopes ?? []) { item in
-                    restoreRow(item.category.name) { _ = store.update { $0.restoreCategory(item.id) } }
-                }
-                if (store.ledger.archivedItems?.envelopes ?? []).isEmpty { Text("No archived envelopes").foregroundStyle(Ink.muted) }
+            if !(archived?.envelopes ?? []).isEmpty {
+                Section(caps: "Envelopes") {
+                    ForEach(archived?.envelopes ?? []) { item in
+                        restoreRow(item.category.name) { _ = store.update { $0.restoreCategory(item.id) } }
+                    }
+                }.paperListRows()
             }
-            Section(caps: "Expenses") {
-                ForEach(store.ledger.archivedItems?.expenses ?? []) { item in
-                    restoreRow(item.expense.merchant + " · " + Money.format(item.expense.amount)) { _ = store.update { try $0.restoreExpense(item.id) } }
-                }
-                if (store.ledger.archivedItems?.expenses ?? []).isEmpty { Text("No archived expenses").foregroundStyle(Ink.muted) }
+            if !(archived?.expenses ?? []).isEmpty {
+                Section(caps: "Expenses") {
+                    ForEach(archived?.expenses ?? []) { item in
+                        restoreRow(item.expense.merchant + " · " + Money.format(item.expense.amount)) { _ = store.update { try $0.restoreExpense(item.id) } }
+                    }
+                }.paperListRows()
             }
-            Section(caps: "Fixed expenses") {
-                ForEach((store.ledger.fixedExpenses ?? []).filter { $0.archivedAt != nil }) { fixed in
-                    restoreRow(fixed.name) { _ = store.update { ledger in if let index = ledger.fixedExpenses?.firstIndex(where: { $0.id == fixed.id }) { ledger.fixedExpenses?[index].archivedAt = nil } } }
-                }
-                ForEach(fixedMonths.keys.sorted(), id: \.self) { month in
-                    ForEach((fixedMonths[month] ?? []).filter { $0.archivedAt != nil }) { fixed in
-                        restoreRow(fixed.name + " · " + month) {
-                            _ = store.update { ledger in
-                                if let index = ledger.monthlyFixedExpenses?[month]?.firstIndex(where: { $0.id == fixed.id }) {
-                                    ledger.monthlyFixedExpenses?[month]?[index].archivedAt = nil
+            if !fixedNow.isEmpty || !fixedMonths.isEmpty {
+                Section(caps: "Fixed expenses") {
+                    ForEach(fixedNow) { fixed in
+                        restoreRow(fixed.name) { _ = store.update { ledger in if let index = ledger.fixedExpenses?.firstIndex(where: { $0.id == fixed.id }) { ledger.fixedExpenses?[index].archivedAt = nil } } }
+                    }
+                    ForEach(fixedMonths.keys.sorted(), id: \.self) { month in
+                        ForEach((fixedMonths[month] ?? []).filter { $0.archivedAt != nil }) { fixed in
+                            restoreRow(fixed.name + " · " + month) {
+                                _ = store.update { ledger in
+                                    if let index = ledger.monthlyFixedExpenses?[month]?.firstIndex(where: { $0.id == fixed.id }) {
+                                        ledger.monthlyFixedExpenses?[month]?[index].archivedAt = nil
+                                    }
                                 }
                             }
                         }
                     }
-                }
-                if fixedMonths.isEmpty && !(store.ledger.fixedExpenses ?? []).contains(where: { $0.archivedAt != nil }) { Text("No archived fixed expenses").foregroundStyle(Ink.muted) }
+                }.paperListRows()
             }
-            Section(caps: "Subscriptions & recurring payments") {
-                ForEach(store.ledger.archivedItems?.recurring ?? []) { item in
-                    restoreRow(item.name) { if store.update({ $0.restoreRecurring(item.id) }) { Task { await store.refreshReminders() } } }
-                }
-                if (store.ledger.archivedItems?.recurring ?? []).isEmpty { Text("No archived payments").foregroundStyle(Ink.muted) }
-            }
-            Section(caps: "Groceries") {
-                ForEach(store.ledger.archivedItems?.groceries ?? []) { item in
-                    restoreRow(item.name) { if store.update({ $0.restoreGrocery(item.id) }) { Task { await store.refreshReminders() } } }
-                }
-                if (store.ledger.archivedItems?.groceries ?? []).isEmpty { Text("No archived groceries").foregroundStyle(Ink.muted) }
-            }
-            Section(caps: "Accounts & cards") {
-                ForEach(store.ledger.accounts.filter { $0.isArchived == true }) { item in
-                    HStack {
-                        NavigationLink { ArchivedCardDetailView(accountID: item.id) } label: { Text(item.name) }
-                        Button("Restore") { _ = store.update { try $0.restoreCardAndHistory(item.id) } }
-                            .buttonStyle(.bordered).frame(minHeight: 44).accessibilityIdentifier("restore-card-" + item.id.uuidString)
+            if !(archived?.recurring ?? []).isEmpty {
+                Section(caps: "Subscriptions & recurring payments") {
+                    ForEach(archived?.recurring ?? []) { item in
+                        restoreRow(item.name) { if store.update({ $0.restoreRecurring(item.id) }) { Task { await store.refreshReminders() } } }
                     }
-                }
-                if !store.ledger.accounts.contains(where: { $0.isArchived == true }) { Text("No archived accounts").foregroundStyle(Ink.muted) }
+                }.paperListRows()
+            }
+            if !(archived?.groceries ?? []).isEmpty {
+                Section(caps: "Groceries") {
+                    ForEach(archived?.groceries ?? []) { item in
+                        restoreRow(item.name) { if store.update({ $0.restoreGrocery(item.id) }) { Task { await store.refreshReminders() } } }
+                    }
+                }.paperListRows()
+            }
+            if !cards.isEmpty {
+                Section(caps: "Accounts & cards") {
+                    ForEach(cards) { item in
+                        HStack {
+                            NavigationLink { ArchivedCardDetailView(accountID: item.id) } label: { Text(item.name) }
+                            Button("Restore") { _ = store.update { try $0.restoreCardAndHistory(item.id) } }
+                                .buttonStyle(.bordered).frame(minHeight: 44).accessibilityIdentifier("restore-card-" + item.id.uuidString)
+                        }
+                    }
+                }.paperListRows()
             }
         }.paperForm().navigationTitle("Archive")
             .pullToRefresh(.ledger)

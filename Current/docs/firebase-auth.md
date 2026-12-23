@@ -32,7 +32,7 @@ References: [Firebase ID-token verification](https://firebase.google.com/docs/au
 
 ## Full Reset App
 
-Settings → Reset App offers a backup and confirmation. If old personal bridge credentials exist, existing remote disconnection is attempted first; failure aborts reset. Missing credentials show the existing warning that remote access cannot be verified. A successful full reset erases all local Tender/TenderAccounts directories, all Gmail and bank credentials, Firebase session credentials, app preferences/cookies/cache and notifications. The root clears the in-memory login and returns to Welcome. Exported backups, Firebase's online user account, Google grants and OS browser/device accounts are not deleted. Sign in again to start a fresh local ledger. No reset or live account operation was executed during implementation.
+Settings → Privacy & Delete Data → Reset App offers a backup and confirmation. If old personal bridge credentials exist, existing remote disconnection is attempted first; failure aborts reset. Missing credentials show the existing warning that remote access cannot be verified. A successful full reset erases all local Tender/TenderAccounts directories, all Gmail and bank credentials, Firebase session credentials, app preferences/cookies/cache and notifications. The root clears the in-memory login and returns to Welcome. Exported backups, Firebase's online user account, Google grants and OS browser/device accounts are not deleted. Sign in again to start a fresh local ledger. No reset or live account operation was executed during implementation.
 
 ## Verification
 

@@ -62,12 +62,12 @@ const settingsGuidance = {
     steps: ['Choose Wipe My Bank Information or Delete All My Groo Money Data. Review what will be removed and choose whether to save a backup before confirming.'],
   },
   reset: {
-    path: ['Settings', 'Reset App'],
-    steps: ['Review the reset screen and choose whether to save a backup before confirming. Reset signs you out of Groo Money.'],
+    path: ['Settings', 'Privacy & Delete Data', 'Reset App'],
+    steps: ['Review the confirmation and choose whether to save a backup before confirming. Reset signs you out of Groo Money.'],
   },
   signOut: {
     path: ['Settings', 'Sign Out'],
-    steps: ['Tap Sign Out in the Signed in section.'],
+    steps: ['Tap Sign Out at the bottom of Settings.'],
   },
   shoppingShortcut: {
     path: ['Settings', 'Quick Actions Shortcut'],
