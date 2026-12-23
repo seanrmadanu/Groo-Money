@@ -1,5 +1,8 @@
-// The step pictures for connecting Claude and ChatGPT. The web pages draw them directly; the app uses
-// copies made by scripts/draw-connection-pictures.mjs. They are simple drawings, not screenshots,
+import { screens } from './assistant-screens.mjs';
+
+// The step pictures for connecting Claude and ChatGPT. Groo Money's own screens are real pictures (assistant-screens.mjs).
+// The rest are drawn here. The web pages draw them directly; the app uses
+// copies made by scripts/draw-connection-pictures.mjs. The drawings are simple,
 // so a small change to Claude or ChatGPT doesn't make them wrong.
 const app = 'Groo Money';
 const box = (x, y, w, h, r, fill, extra = '') => `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="${r}" fill="${fill}" ${extra}/>`;
@@ -14,9 +17,6 @@ const tick = (x, y, s = 1) => `<path transform="translate(${x} ${y}) scale(${s})
 const browser = (x, y, w, h, address) => box(x, y, w, h, 12, 'var(--card)', 'stroke="var(--rule)"') + [0, 1, 2].map(i => `<circle cx="${x + 13 + i * 10}" cy="${y + 13}" r="3" fill="var(--rule)"/>`).join('') + box(x + 48, y + 6, w - 60, 15, 7, 'var(--quiet)') + words(x + 56, y + 17, address, { size: 9, fill: 'var(--muted)' });
 const phone = (x, y, w, h) => box(x, y, w, h, 18, 'var(--ink)') + box(x + 4, y + 4, w - 8, h - 8, 14, 'var(--card)') + box(x + w / 2 - 13, y + 9, 26, 6, 3, 'var(--ink)');
 const field = (x, y, w, name, value) => words(x, y, name, { size: 9, fill: 'var(--muted)' }) + box(x, y + 4, w, 20, 6, 'var(--quiet)') + words(x + 8, y + 18, value, { size: 10 });
-// Looks like a QR code but holds nothing, so nobody can scan the drawing by mistake.
-const cells = ['1110100111', '1010110101', '1110010111', '0001101000', '1011001101', '0110110010', '1001011011', '1110100101', '1010011010', '1110101101'];
-const code = (x, y, s) => box(x - s, y - s, s * 12, s * 12, s, '#fff') + cells.map((row, j) => [...row].map((on, i) => on === '1' ? `<rect x="${x + i * s}" y="${y + j * s}" width="${s}" height="${s}" fill="#12241b"/>` : '').join('')).join('');
 const laptop = (x, y, w, h, inside) => box(x, y, w, h, 10, 'var(--ink)') + box(x + 5, y + 5, w - 10, h - 10, 6, 'var(--card)') + `<path d="M${x - 14} ${y + h}h${w + 28}l-7 9h${-(w + 14)}z" fill="var(--muted)"/>` + inside;
 
 const drawings = {
@@ -25,13 +25,17 @@ const drawings = {
   form: ['Paste the name and address, leave sign-in on OAuth, tick the box and click Create as a plugin.', browser(54, 12, 252, 188, 'chatgpt.com') + field(74, 48, 212, 'Name', app) + field(74, 84, 212, 'Connection', 'https://…/mcp') + field(74, 120, 212, 'Authentication', 'OAuth') + box(74, 158, 16, 16, 5, 'var(--action)') + tick(76.5, 161.5) + line(97, 163, 44) + button(162, 154, 124, 'Create as a plugin') + pointer(280, 172)],
   claude: ['In Claude, the form is already filled in. Click Add, then Connect.', box(24, 24, 142, 162, 14, 'var(--card)', 'stroke="var(--rule)"') + words(40, 48, 'Add connector', { size: 12, weight: 600 }) + field(40, 68, 110, 'Name', app) + field(40, 106, 110, 'Address', 'https://…/mcp') + button(90, 146, 60, 'Add') + pointer(134, 162) + arrow(173, 105, 16) + box(196, 48, 142, 114, 14, 'var(--card)', 'stroke="var(--rule)"') + words(212, 76, app, { size: 13, weight: 600 }) + line(212, 88, 84) + button(238, 116, 84, 'Connect') + pointer(312, 134)],
   continue: ['If you see Continue, press it each time until the Groo Money page opens.', [0, 1, 2].map(i => box(28 + i * 22, 24 + i * 14, 134, 110, 14, 'var(--card)', 'stroke="var(--rule)"')).join('') + line(90, 72, 88) + line(90, 86, 64) + button(92, 114, 94, 'Continue') + pointer(166, 130) + arrow(220, 105, 24) + box(260, 48, 76, 114, 14, 'var(--card)', 'stroke="var(--rule)"') + words(298, 84, 'Groo', { size: 14, weight: 600, at: 'middle' }) + words(298, 102, 'Money', { size: 14, weight: 600, at: 'middle' }) + line(276, 118, 44)],
-  find: ['On your iPhone, open Groo Money, then Settings, then AI Connections, then Scan QR Code.', ['Settings', 'AI Connections', 'Scan QR Code'].map((name, i) => { const x = 18 + i * 114; return phone(x, 22, 96, 166) + (i === 2 ? code(x + 30, 48, 3.6) : line(x + 16, 46, 40) + line(x + 16, 62, 60) + line(x + 16, 76, 50)) + box(x + 9, 108, 78, 28, 9, 'var(--action)') + words(x + 48, 126, name, { size: 9.5, weight: 600, fill: 'var(--on)', at: 'middle' }) + touch(x + 70, 140) + (i < 2 ? arrow(x + 99, 80, 12) : ''); }).join('')],
-  scan: ['Point your iPhone at the QR code on the computer screen.', laptop(40, 26, 194, 136, words(137, 50, `Connect to ${app}`, { weight: 600, at: 'middle' }) + code(97, 66, 8)) + phone(226, 48, 92, 150) + code(249, 92, 4.6) + '<path d="M240 96v-13h13m38 0h13v13m0 40v13h-13m-38 0h-13v-13" fill="none" stroke="var(--action)" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/>' + words(272, 174, 'Scan', { weight: 600, at: 'middle' })],
-  open: ['Tap Open Groo Money on the page Claude opens.', phone(122, 10, 116, 190) + words(180, 52, 'One more step', { size: 12, weight: 600, at: 'middle' }) + line(142, 66, 76) + line(150, 79, 60) + button(136, 106, 88, 'Open ' + app, 32).replace('font-size="11"', 'font-size="9.5"') + touch(206, 134) + line(154, 164, 52)],
-  allow: ['Tap Allow on your iPhone.', phone(122, 10, 116, 190) + `<circle cx="180" cy="48" r="13" fill="var(--quiet)"/><path d="M174 48l4 4 8-9" fill="none" stroke="var(--action)" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>` + words(180, 78, 'Use your budget?', { weight: 600, at: 'middle' }) + line(142, 90, 76) + line(150, 103, 60) + button(138, 126, 84, 'Allow', 30) + touch(206, 150) + words(180, 180, 'Don’t Allow', { size: 9, fill: 'var(--muted)', at: 'middle' })],
   install: ['Install Groo Money, then type @ in a new chat and choose it.', box(24, 48, 136, 114, 14, 'var(--card)', 'stroke="var(--rule)"') + words(40, 76, app, { size: 13, weight: 600 }) + line(40, 88, 84) + button(74, 116, 70, 'Install') + pointer(126, 132) + arrow(168, 105, 18) + box(202, 34, 134, 142, 14, 'var(--card)', 'stroke="var(--rule)"') + box(212, 92, 114, 30, 9, 'var(--action)') + words(269, 111, app, { weight: 600, fill: 'var(--on)', at: 'middle' }) + pointer(306, 112) + box(212, 140, 114, 26, 13, 'var(--quiet)') + words(224, 158, '@', { size: 14, weight: 600 }) + line(216, 54, 70) + line(216, 68, 50)],
-  test: ['Ask it to add eggs. They show up in Groceries on your iPhone.', box(24, 42, 168, 126, 14, 'var(--card)', 'stroke="var(--rule)"') + box(44, 58, 136, 44, 14, 'var(--action)') + words(112, 77, 'Add eggs to my', { weight: 600, fill: 'var(--on)', at: 'middle' }) + words(112, 92, 'grocery list', { weight: 600, fill: 'var(--on)', at: 'middle' }) + line(40, 122, 98) + line(40, 136, 70) + arrow(200, 105, 20) + phone(236, 14, 96, 182) + words(252, 50, 'Groceries', { size: 13, weight: 600 }) + box(246, 64, 76, 32, 9, 'var(--quiet)') + '<circle cx="260" cy="80" r="7" fill="var(--action)"/>' + tick(256.2, 76.6, .68) + words(273, 84, 'Eggs', { size: 12, weight: 600 }) + line(252, 112, 58) + line(252, 128, 44)],
 };
-export const pictureNames = Object.keys(drawings);
-export const pictureLabel = name => drawings[name][0];
-export const picture = name => `<svg class="picture" role="img" aria-label="${drawings[name][0]}" viewBox="0 0 360 210" xmlns="http://www.w3.org/2000/svg"><rect width="360" height="210" rx="18" fill="var(--paper)"/>${drawings[name][1]}</svg>`;
+const labels = {
+  find: 'On your iPhone, open Groo Money Settings, then AI Connections, then tap Scan QR Code.',
+  scan: 'Point your iPhone at the QR code on the computer screen.',
+  open: 'Tap Open Groo Money on the page Claude opens.',
+  'allow-chatgpt': 'Tap Allow under Let ChatGPT use your budget.', 'allow-claude': 'Tap Allow under Let Claude use your budget.',
+  'test-chatgpt': 'Ask ChatGPT to add eggs. They show up in Groceries.', 'test-claude': 'Ask Claude to add eggs. They show up in Groceries.',
+};
+export const pictureNames = [...Object.keys(drawings), ...Object.keys(screens)];
+export function picture(name) {
+  if (screens[name]) { const [width, height, data] = screens[name]; return `<img class="picture" alt="${labels[name]}" width="${width}" height="${height}" src="${data}">`; }
+  return `<svg class="picture" role="img" aria-label="${drawings[name][0]}" viewBox="0 0 360 210" xmlns="http://www.w3.org/2000/svg"><rect width="360" height="210" rx="18" fill="var(--paper)"/>${drawings[name][1]}</svg>`;
+}

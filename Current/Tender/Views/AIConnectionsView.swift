@@ -261,8 +261,8 @@ private struct AIConnectionSetup: View {
             AIStep(number: 1, title: "Tap Add, then Connect", picture: "claude", says: "Claude’s form is already filled in. Tap Add, then Connect.")
             AIStep(number: 2, title: "Tap Continue each time you see it", picture: "continue", says: "If Claude shows Continue, tap it each time until a \(AppName.text) page opens.")
             AIStep(number: 3, title: "Tap Open \(AppName.text)", picture: "open", says: "The button on that page brings you back here.")
-            AIStep(number: 4, title: "Tap Allow", picture: "allow", says: "Check the details, then tap Allow to share your budget.")
-            AIStep(number: 5, title: "Go back to Claude and test it", picture: "test", says: "Ask Claude to add eggs. They show up in Groceries.")
+            AIStep(number: 4, title: "Tap Allow", picture: "allow-claude", says: "Check the details, then tap Allow to share your budget.")
+            AIStep(number: 5, title: "Go back to Claude and test it", picture: "test-claude", says: "Ask Claude to add eggs. They show up in Groceries.")
             Button("Open Claude") { openURL(AIConnectionsClient.addToClaude) }.buttonStyle(PrimaryButton()).padding(.vertical, 6).listRowSeparator(.hidden).accessibilityIdentifier("ai-open-claude")
         }
         Section {
@@ -285,7 +285,7 @@ private struct AIConnectionSetup: View {
             AIStep(number: 3, title: "Scan the QR code", picture: "scan", says: "ChatGPT opens a \(AppName.text) page with a QR code. Scan it here or with your iPhone’s Camera.")
             Button("Scan QR Code", systemImage: "qrcode.viewfinder", action: scan).buttonStyle(PrimaryButton()).padding(.vertical, 6).listRowSeparator(.hidden).accessibilityIdentifier("ai-setup-scan")
             DisclosureGroup("Can’t scan? Enter the code", isExpanded: $typing) { AICodeField(review: review) }.font(.subheadline).accessibilityIdentifier("ai-code-instead")
-            AIStep(number: 4, title: "Tap Allow", picture: "allow", says: "Check the details, then tap Allow. The page on your computer finishes by itself.")
+            AIStep(number: 4, title: "Tap Allow", picture: "allow-chatgpt", says: "Check the details, then tap Allow. The page on your computer finishes by itself.")
             AIStep(number: 5, title: "Install it, then type @", picture: "install", says: "In ChatGPT, install \(AppName.text). In a new chat, type @ and choose it.")
         } footer: { Text("Some ChatGPT plans and work accounts don’t allow this. If “Add custom MCP server” isn’t there, yours doesn’t.") }
     }

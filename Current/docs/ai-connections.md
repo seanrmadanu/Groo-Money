@@ -164,4 +164,4 @@ Reversed/future report intervals can return zero spending instead of an invalid-
 - Device: `build/nov2-ai-device-build-final.log` and successful deep/strict codesign. After reconnection, installation succeeded (`build/nov2-ai-device-install-unlocked.json`); read-only installed metadata confirms build10 (`build/nov2-ai-device-version-unlocked.json`). After an initial screen-lock denial, the final launch succeeded (`build/nov2-ai-device-launch-final.json`).
 - Workspace: existing dirty feature branch retained to preserve earlier work; no commit, merge or push. Implementation decisions and review dispositions: `build/nov2-ai-access-progress.md`.
 
-The step pictures are drawn in `backend/assistant-pictures.mjs`. The web pages use them directly. After changing one, run `node scripts/draw-connection-pictures.mjs` to update the app's copies.
+The step pictures are drawn in `backend/assistant-pictures.mjs`. Pictures of Groo Money's own screens are in `backend/assistant-screens.mjs`. The web pages use them directly. After changing one, run `node scripts/draw-connection-pictures.mjs` to update the app's copies.

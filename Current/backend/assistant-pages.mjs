@@ -4,7 +4,7 @@ import { picture } from './assistant-pictures.mjs';
 export const appName = 'Groo Money';
 const testPrompt = `Add eggs to my ${appName} grocery list for today.`;
 const headers = nonce => ({ 'Content-Type': 'text/html; charset=utf-8', 'Referrer-Policy': 'no-referrer', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff',
-  'Content-Security-Policy': `default-src 'none'; style-src 'nonce-${nonce}'; script-src 'nonce-${nonce}'; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'` });
+  'Content-Security-Policy': `default-src 'none'; img-src data:; style-src 'nonce-${nonce}'; script-src 'nonce-${nonce}'; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'` });
 export const pageHeaders = headers;
 const escape = value => String(value).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
 
@@ -48,7 +48,7 @@ export function consentPage({ details, provider, id, code, proof, handle, nonce 
   <details><summary>${appName} is on a different phone</summary><p class="muted">On that phone, open Settings, then AI Connections, then Enter a Code Instead.</p><span class="code">${shown}</span></details></div>
   <div class="computer"><p><strong>Scan this QR code with your iPhone.</strong></p>${square(native)}
   <ol><li><strong>Find the scanner</strong> in ${appName}, or use your iPhone’s Camera.${picture('find')}</li>
-  <li><strong>Scan, then tap Allow.</strong>${picture('allow')}</li></ol>
+  <li><strong>Scan, then tap Allow.</strong>${known ? picture('allow-' + provider) : ''}</li></ol>
   <details><summary>Can’t scan? Use a code instead</summary><p class="muted">In ${appName}, open Settings, then AI Connections, then Enter a Code Instead. Type this:</p><span class="code">${shown}</span></details></div>
   <p class="status" id="status" role="status">Waiting for you to tap Allow in ${appName}…</p>
   <button class="quiet" id="continue">I tapped Allow and nothing happened</button>
@@ -64,14 +64,14 @@ export const claudeLink = base => 'https://claude.ai/customize/connectors?' + ne
 export function setupPage(base, provider, nonce) {
   const copy = (label, value) => `<div class="row"><span>${escape(value)}</span><button class="copy" data-copy="${escape(value)}" aria-label="Copy ${label}">Copy</button></div>`;
   const stuck = lines => `<details><summary>Stuck?</summary>${lines.map(text => `<p class="muted">${text}</p>`).join('')}</details>`;
-  const test = `<li><strong>Test it.</strong> Paste this in a new chat.${copy('test message', testPrompt)}${picture('test')}</li></ol>`;
+  const test = `<li><strong>Test it.</strong> Paste this in a new chat.${copy('test message', testPrompt)}${picture('test-' + (provider === 'chatgpt' ? 'chatgpt' : 'claude'))}</li></ol>`;
   const chatgpt = `<h1>Add ${appName} to ChatGPT</h1><p>Once, on a computer, with your iPhone nearby.</p><ol>
   <li><a class="main" href="https://chatgpt.com/plugins" target="_blank" rel="noopener">Open ChatGPT Plugins</a></li>
   <li><strong>Click +, then Add custom MCP server.</strong>${picture('plus')}</li>
   <li><strong>Fill in the form.</strong> Copy these two.${copy('name', appName)}${copy('server address', base + '/mcp')}${picture('form')}</li>
   <li><strong>Click Continue</strong> each time you see it.${picture('continue')}</li>
   <li><strong>Scan the QR code</strong> with ${appName}.${picture('scan')}</li>
-  <li><strong>Tap Allow</strong> on your iPhone.${picture('allow')}</li>
+  <li><strong>Tap Allow</strong> on your iPhone.${picture('allow-chatgpt')}</li>
   <li><strong>Install it, then type @</strong> in a new chat.${picture('install')}</li>
   ${test}${stuck(['No Add custom MCP server? Your ChatGPT plan or workspace doesn’t allow it.', `ChatGPT warns you about the form because it hasn’t reviewed ${appName}.`, `No QR code? Choose Connect or Sign in next to ${appName} in ChatGPT.`, `The scanner is in ${appName} under Settings, then AI Connections, then Scan QR Code.`])}`;
   const claude = `<h1>Add ${appName} to Claude</h1><p>The form is already filled in for you.</p><ol>
@@ -79,7 +79,7 @@ export function setupPage(base, provider, nonce) {
   <li><strong>Click Add, then Connect.</strong>${picture('claude')}</li>
   <li><strong>Click Continue</strong> each time you see it.${picture('continue')}</li>
   <li><strong>Scan the QR code</strong> with ${appName}.${picture('scan')}</li>
-  <li><strong>Tap Allow</strong> on your iPhone.${picture('allow')}</li>
+  <li><strong>Tap Allow</strong> on your iPhone.${picture('allow-claude')}</li>
   ${test}${stuck([`Claude can’t see your budget? In a chat, click +, then Connectors, and turn on ${appName}.`, `The scanner is in ${appName} under Settings, then AI Connections, then Scan QR Code.`])}
   <details><summary>The form was empty</summary>${copy('name', appName)}${copy('server address', base + '/mcp')}</details>`;
   const other = provider === 'chatgpt' ? '<a href="/connect/claude" class="quiet">Using Claude instead?</a>' : '<a href="/connect/chatgpt" class="quiet">Using ChatGPT instead?</a>';
