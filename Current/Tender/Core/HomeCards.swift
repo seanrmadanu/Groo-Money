@@ -13,16 +13,6 @@ enum DayPart: String {
     }
 }
 
-/// Today's share of what is left this month, after bills.
-struct DailySpending: Equatable {
-    /// What is left of today's share. Below zero means today went past it.
-    var today: Int64
-    /// What is left for the whole month after bills.
-    var monthLeft: Int64
-    /// Days left this month, counting today.
-    var days: Int
-}
-
 struct NextBill: Equatable {
     var name: String
     /// Nil when a trial's renewal price isn't known.
@@ -48,25 +38,6 @@ struct NextBill: Equatable {
 }
 
 extension Ledger {
-    /// Uses the same budget, spending and bill figures as Budgets and Shopping Mode.
-    /// The smaller of budget left and cash left wins. Nil until this month has a budget.
-    func dailySpending(at now: Date = Date()) -> DailySpending? {
-        let calendar = MonthlyBudgetPlan.calendar
-        let month = month(at: now, calendar: calendar), dayStart = calendar.startOfDay(for: now)
-        let budget = budgetPlan(at: month.start, now: now).total
-        guard budget > 0 else { return nil }
-        let entries = spendingEntries(in: month).filter { $0.fixedExpenseID == nil }
-        let spent = entries.reduce(0) { $0 + $1.amount }
-        let spentToday = entries.filter { $0.date >= dayStart }.reduce(0) { $0 + $1.amount }
-        let bills = upcomingReserve(at: now, calendar: calendar, until: month.end)
-        var left = budget - spent - bills
-        if !activeAccounts.isEmpty { left = min(left, available - fixedReserve(at: now) - bills) }
-        let days = max(1, calendar.dateComponents([.day], from: dayStart, to: month.end).day ?? 1)
-        // Share out what the day started with, so a purchase comes off today and not off every day.
-        let share = max(0, left + spentToday) / Int64(days)
-        return DailySpending(today: min(share - spentToday, max(0, left)), monthLeft: left, days: days)
-    }
-
     /// The next bill or trial ending. An overdue one stays for a week, then gives way to the next.
     func nextBill(at now: Date = Date(), calendar: Calendar = .current) -> NextBill? {
         let today = calendar.startOfDay(for: now)

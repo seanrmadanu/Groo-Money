@@ -6,16 +6,6 @@ final class HomeCardsTests: XCTestCase {
     private func date(_ day: Int, _ hour: Int = 10, month: Int = 6) -> Date {
         calendar.date(from: DateComponents(year: 2026, month: month, day: day, hour: hour))!
     }
-    /// $300 budget and $1,000 in one account.
-    private func ledger(budget: Int64 = 30_000, cash: Int64 = 100_000) -> Ledger {
-        var ledger = Ledger.empty()
-        ledger.monthlyAllocation = budget
-        ledger.accounts = [Account(name: "Checking", available: cash)]
-        return ledger
-    }
-    private func expense(_ ledger: Ledger, _ amount: Int64, _ date: Date) -> Expense {
-        Expense(merchant: "Shop", amount: amount, categoryID: ledger.categories[0].id, accountID: ledger.accounts[0].id, date: date)
-    }
     private func bill(_ ledger: Ledger, _ name: String, _ amount: Int64, _ due: Date) -> RecurringBill {
         RecurringBill(name: name, amount: amount, categoryID: ledger.categories[0].id, nextDue: due)
     }
@@ -25,43 +15,8 @@ final class HomeCardsTests: XCTestCase {
         for (hour, part) in expected { XCTAssertEqual(DayPart(at: date(1, hour), calendar: calendar), part, "\(hour)") }
     }
 
-    func testDailyShareTakesOutBillsDueThisMonthOnly() {
-        var ledger = ledger()
-        ledger.recurring = [bill(ledger, "In June", 6_000, date(28)), bill(ledger, "In July", 5_000, date(2, month: 7))]
-        // June 21 to 30 is ten days, and $240 is left after the June bill.
-        XCTAssertEqual(ledger.dailySpending(at: date(21)), DailySpending(today: 2_400, monthLeft: 24_000, days: 10))
-    }
-
-    func testTodaysPurchaseComesOffToday() {
-        var ledger = ledger()
-        ledger.expenses = [expense(ledger, 10_000, date(3)), expense(ledger, 500, date(21, 9))]
-        XCTAssertEqual(ledger.dailySpending(at: date(21)), DailySpending(today: 1_500, monthLeft: 19_500, days: 10))
-        ledger.expenses.append(expense(ledger, 2_500, date(21, 9)))
-        XCTAssertEqual(ledger.dailySpending(at: date(21))?.today, -1_000)
-    }
-
-    func testCashLimitsTheShareAndFixedExpensesAreSetAside() {
-        var ledger = ledger(cash: 15_000)
-        ledger.fixedExpenses = [FixedExpense(name: "Rent", amount: 5_000)]
-        XCTAssertEqual(ledger.dailySpending(at: date(21)), DailySpending(today: 1_000, monthLeft: 10_000, days: 10))
-    }
-
-    func testNothingLeftAndNoBudget() {
-        var ledger = ledger()
-        ledger.expenses = [expense(ledger, 40_000, date(3))]
-        XCTAssertEqual(ledger.dailySpending(at: date(30)), DailySpending(today: 0, monthLeft: -10_000, days: 1))
-        XCTAssertNil(self.ledger(budget: 0).dailySpending(at: date(21)))
-    }
-
-    func testReserveKeepsItsThirtyDayDefault() {
-        var ledger = ledger()
-        ledger.recurring = [bill(ledger, "Weeks away", 700, date(15, month: 7))]
-        XCTAssertEqual(ledger.upcomingReserve(at: date(21), calendar: calendar), 700)
-        XCTAssertEqual(ledger.upcomingReserve(at: date(21), calendar: calendar, until: date(1, 0, month: 7)), 0)
-    }
-
     func testNextBillPicksTheSoonestAndDropsOldOverdueOnes() {
-        var ledger = ledger()
+        var ledger = Ledger.empty()
         var trial = bill(ledger, "Trial", 0, date(29)); trial.trialEndsAt = date(22, 1); trial.renewalAmountUnknown = true
         var cancelled = bill(ledger, "Cancelled", 100, date(21)); cancelled.cancelledAt = date(2)
         ledger.recurring = [bill(ledger, "Netflix", 1_549, date(23, 1)), trial, cancelled, bill(ledger, "Forgotten", 100, date(2))]

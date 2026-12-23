@@ -433,7 +433,7 @@ private struct HomeHeader: View {
 
     var body: some View {
         HStack(alignment: .top) {
-            HomeGlance(now: now, name: firstName) { tab = 1 }
+            HomeGlance(now: now, name: firstName)
             Button(action: add) {
                 AddGlyph()
             }.accessibilityLabel("Add manual expense").accessibilityIdentifier("Record Purchase")

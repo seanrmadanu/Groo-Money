@@ -1764,9 +1764,28 @@ final class TenderUITests: XCTestCase {
         nothingIsCutOff("Home started in landscape"); saveScreen("Home started in landscape")
         turn(.portrait); homeFitsTheScreen("after starting in landscape"); nothingIsCutOff("Home after starting in landscape")
     }
+    func testHomeCardsTakeTurnsAndWaitAfterASwipe() {
+        app.terminate(); app.launchArguments = ["--ui-testing", "--sample-ledger", "--moving-cards"]; app.launch()
+        let glance = app.scrollViews["home-glance"], bill = app.buttons["home-next-bill"]
+        XCTAssertTrue(glance.waitForExistence(timeout: 10))
+        func billShows(within seconds: TimeInterval) -> Bool {
+            let end = Date().addingTimeInterval(seconds)
+            while Date() < end {
+                if bill.exists, abs(bill.frame.minX - glance.frame.minX) < 2 { return true }
+                Thread.sleep(forTimeInterval: 0.3)
+            }
+            return false
+        }
+        XCTAssertTrue(billShows(within: 15), "The next card should come by itself.")
+        glance.swipeRight()
+        Thread.sleep(forTimeInterval: 1)
+        XCTAssertFalse(billShows(within: 9), "A swipe should hold the card it chose.")
+        XCTAssertTrue(billShows(within: 15), "The cards should start again after the wait.")
+        tap(bill); XCTAssertTrue(app.navigationBars["Subscriptions"].waitForExistence(timeout: 5))
+    }
     func testHomeCardStaysInPlaceAfterTurningThePhone() {
         openSample()
-        let glance = app.scrollViews["home-glance"], card = app.buttons["home-safe-to-spend"]
+        let glance = app.scrollViews["home-glance"], card = app.buttons["home-next-bill"]
         glance.swipeLeft(); XCTAssertTrue(card.waitForExistence(timeout: 5))
         for side in [UIDeviceOrientation.landscapeLeft, .landscapeRight] {
             turn(side); XCTAssertEqual(card.frame.minX, glance.frame.minX, accuracy: 2, "landscape")
@@ -1776,22 +1795,21 @@ final class TenderUITests: XCTestCase {
         saveScreen("Home card after turning")
     }
     func testHomeCardsStartOverForTheNextAccount() {
-        func cards() -> (city: String, spend: String) {
+        func cards() -> (city: String, bill: String) {
             let glance = app.scrollViews["home-glance"]
             XCTAssertTrue(glance.waitForExistence(timeout: 5))
             let city = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Test City")).firstMatch
             glance.swipeLeft(); XCTAssertTrue(city.waitForExistence(timeout: 5))
-            let spend = app.buttons["home-safe-to-spend"]
-            glance.swipeLeft(); XCTAssertTrue(spend.waitForExistence(timeout: 5))
-            return (city.label, spend.label)
+            let bill = app.buttons["home-next-bill"]
+            glance.swipeLeft(); XCTAssertTrue(bill.waitForExistence(timeout: 5))
+            return (city.label, bill.label)
         }
-        openTestAccounts("--test-accounts-reset"); signIn("Avery")
+        openTestAccounts("--test-accounts-reset", "--still-cards"); signIn("Avery")
         let avery = cards()
-        XCTAssertTrue(avery.city.contains("Test City 1"), avery.city); XCTAssertTrue(avery.spend.contains("$"), avery.spend)
+        XCTAssertTrue(avery.city.contains("Test City 1"), avery.city); XCTAssertTrue(avery.bill.contains("$45.00"), avery.bill)
         signOut(); XCTAssertTrue(welcome.waitForExistence(timeout: 5)); signIn("Jordan")
         XCTAssertTrue(app.scrollViews["home-glance"].staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Jordan")).firstMatch.waitForExistence(timeout: 5), "The cards start again at the greeting.")
         let jordan = cards()
-        XCTAssertTrue(jordan.city.contains("Test City 2"), jordan.city); XCTAssertTrue(jordan.spend.contains("$"), jordan.spend)
-        XCTAssertNotEqual(jordan.spend, avery.spend)
+        XCTAssertTrue(jordan.city.contains("Test City 2"), jordan.city); XCTAssertTrue(jordan.bill.contains("$9.99"), jordan.bill)
     }
 }
