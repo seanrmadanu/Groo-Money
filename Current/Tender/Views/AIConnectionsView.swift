@@ -4,7 +4,12 @@ import UserNotifications
 struct AIConnectionsView: View {
     @State private var fixturePendingCount = -1
     @Environment(LedgerStore.self) private var store
+    @Environment(\.scenePhase) private var phase
     @State private var connections: [AIConnection] = []
+    /// Whether `connections` came from the server. Until then, "Connect" would be a guess.
+    @State private var checked = false
+    /// Allowed on this phone, while Claude or ChatGPT finishes on its own page.
+    @State private var finishing: AssistantProvider?
     @State private var unavailable = false
     @State private var checking = false
     @State private var message: String?
@@ -46,13 +51,14 @@ struct AIConnectionsView: View {
             }
             if store.canConnectAI {
                 Section {
-                    Button("Enter a Code", systemImage: "number") { sheet = .code }.accessibilityIdentifier("ai-enter-code")
-                } footer: { Text("Only if you’re connecting from a computer and can’t scan the square it shows.") }
+                    Button("Scan QR Code", systemImage: "qrcode.viewfinder") { sheet = .scan }.fontWeight(.semibold).accessibilityIdentifier("ai-scan-qr")
+                    Button("Enter a Code Instead", systemImage: "number") { sheet = .code }.font(.subheadline).foregroundStyle(Ink.muted).accessibilityIdentifier("ai-enter-code")
+                } header: { Text("Connecting from a computer") } footer: { Text("Scan the QR code on the \(AppName.text) page your computer shows.") }
             }
             if !connections.isEmpty {
-                Section(caps: "Try asking") {
-                    Text("“How much can I still spend on groceries this month?”")
-                    Text("“Add $12 for lunch today.”")
+                Section(caps: "Try it out") {
+                    AIPromptRow(prompt: AIPromptRow.eggs)
+                    AIPromptRow(prompt: AIPromptRow.budget)
                 }
             }
             if !store.cloudState.events.isEmpty {
@@ -75,6 +81,9 @@ struct AIConnectionsView: View {
                 await store.refreshScreen(.ledger)
             }
             .onChange(of: store.pendingAIAuthorization) { _, _ in Task { await openPending() } }
+            // People come back from Claude or ChatGPT to this same screen.
+            .onChange(of: phase) { _, value in if value == .active, store.canConnectAI { Task { await refreshConnections() } } }
+            .task(id: finishing) { await waitToFinish() }
             .confirmationDialog("Stop sharing with all AI?", isPresented: $stopping, titleVisibility: .visible) {
                 Button("Stop Sharing", role: .destructive) { Task { await store.disconnectAllAI(); await refreshConnections() } }.accessibilityIdentifier("ai-confirm-stop-all")
                 Button("Cancel", role: .cancel) {}
@@ -86,9 +95,10 @@ struct AIConnectionsView: View {
             .sheet(item: $sheet) { item in
                 NavigationStack {
                     switch item {
-                    case .setup(let provider): AIConnectionSetup(provider: provider, review: open)
+                    case .setup(let provider): AIConnectionSetup(provider: provider, review: open) { sheet = .scan }
+                    case .scan: AIScanCode(review: open) { sheet = .code }
                     case .code: AICodeEntry(review: open)
-                    case .approve(let request): AIConnectionApproval(request: request) { Task { await refreshConnections() } }
+                    case .approve(let request): AIConnectionApproval(request: request) { finishing = request.provider }
                     }
                 }
             }
@@ -99,21 +109,46 @@ struct AIConnectionsView: View {
             AssistantMark(provider: provider, size: 30)
             VStack(alignment: .leading, spacing: 2) {
                 Text(provider.name).font(.headline)
-                Text(status(connection, provider)).font(.footnote).foregroundStyle(Ink.muted)
+                if let status = status(connection, provider) { Text(status).font(.footnote).foregroundStyle(Ink.muted) }
             }
             Spacer()
             if let connection {
-                Button("Disconnect", role: .destructive) { leaving = connection }.buttonStyle(.borderless).accessibilityIdentifier("ai-disconnect-" + provider.rawValue)
+                Menu {
+                    Button("Disconnect", systemImage: "xmark.circle", role: .destructive) { leaving = connection }.accessibilityIdentifier("ai-disconnect-" + provider.rawValue)
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "checkmark.circle.fill")
+                        Text("Connected").fontWeight(.semibold)
+                        Image(systemName: "chevron.down").font(.caption2.weight(.semibold))
+                    }.foregroundStyle(Ink.accent).fixedSize()
+                }.accessibilityLabel("\(provider.name), connected").accessibilityHint("Opens a menu with Disconnect").accessibilityIdentifier("ai-connected-" + provider.rawValue)
+            } else if finishing == provider || (checking && !checked) {
+                ProgressView().accessibilityLabel(finishing == provider ? "Finishing" : "Checking")
+            } else if store.canConnectAI, !checked {
+                Button("Check Again") { Task { await refresh() } }.buttonStyle(.borderless).accessibilityIdentifier("ai-check-" + provider.rawValue)
             } else {
                 Button("Connect") { sheet = .setup(provider) }.buttonStyle(.borderless).fontWeight(.semibold).disabled(!store.canConnectAI)
                     .accessibilityLabel("Connect \(provider.name)").accessibilityIdentifier("ai-connect-" + provider.rawValue)
             }
         }.padding(.vertical, 4)
     }
-    private func status(_ connection: AIConnection?, _ provider: AssistantProvider) -> String {
-        guard let connection else { return provider == .claude ? "Set up on this phone" : "Needs a computer, once" }
-        guard let expires = connection.expires else { return "Connected" }
-        return "Connected until \(expires.formatted(.dateTime.month(.abbreviated).day()))"
+    private func status(_ connection: AIConnection?, _ provider: AssistantProvider) -> String? {
+        if let connection { return connection.expires.map { "Until \($0.formatted(.dateTime.month(.abbreviated).day()))" } }
+        if finishing == provider { return "Finish on the \(provider.name) page" }
+        if store.canConnectAI, !checked { return checking ? "Checking…" : "Couldn’t check" }
+        return provider == .claude ? "Set up on this phone" : "Needs a computer, once"
+    }
+    /// Allow only gives permission. The connection exists once the AI's own page has finished.
+    private func waitToFinish() async {
+        guard let provider = finishing else { return }
+        for _ in 0..<40 {
+            await refreshConnections()
+            if Task.isCancelled { return }
+            if connections.contains(where: { $0.provider == provider }) { finishing = nil; return }
+            do { try await Task.sleep(for: .seconds(3)) } catch { return }
+        }
+        finishing = nil
+        message = "\(provider.name) hasn’t finished connecting. Go back to its page and wait for it to continue, or start again."
     }
     private func refresh() async {
         checking = true; defer { checking = false }
@@ -122,8 +157,9 @@ struct AIConnectionsView: View {
         if store.canConnectAI { await refreshConnections() }
     }
     private func refreshConnections() async {
-        do { let result: AIConnectionList = try await store.aiClient.call("v3/connections"); connections = result.connections; message = nil }
-        catch { if store.cloudState.enabled { message = "Couldn’t check your connections. Pull down to try again." } }
+        do { let result: AIConnectionList = try await store.aiClient.call("v3/connections"); connections = result.connections; checked = true; message = nil }
+        catch is CancellationError {}
+        catch { if !Task.isCancelled, store.cloudState.enabled || !checked { message = "Couldn’t check your connections. Pull down to try again." } }
     }
     /// Someone who connected the same AI twice expects one Disconnect to end both.
     private func disconnect(_ provider: AssistantProvider) async {
@@ -175,10 +211,11 @@ private struct AIConflictChoice: View {
 }
 
 private enum AISheet: Identifiable {
-    case setup(AssistantProvider), code, approve(AIAuthorizationRequest)
+    case setup(AssistantProvider), scan, code, approve(AIAuthorizationRequest)
     var id: String {
         switch self {
         case .setup(let provider): "setup-" + provider.rawValue
+        case .scan: "scan"
         case .code: "code"
         case .approve(let request): request.id
         }
@@ -202,7 +239,9 @@ private struct AIConnectionSetup: View {
     @Environment(\.openURL) private var openURL
     var provider: AssistantProvider
     var review: (String) async -> String?
+    var scan: () -> Void
     @State private var help = false
+    @State private var typing = false
     var body: some View {
         PaperForm {
             if provider == .claude { claude } else { chatgpt }
@@ -214,9 +253,11 @@ private struct AIConnectionSetup: View {
     }
     @ViewBuilder private var claude: some View {
         Section {
-            AIStep(number: 1, title: "Open Claude") { Text("The form is filled in for you. Tap Add, then Connect.").foregroundStyle(Ink.muted) }
-            AIStep(number: 2, title: "Tap Open \(AppName.text)") { Text("It’s on the page Claude shows you. It brings you back here.").foregroundStyle(Ink.muted) }
-            AIStep(number: 3, title: "Tap Allow") { Text("Then go back to Claude, and you’re done.").foregroundStyle(Ink.muted) }
+            AIStep(number: 1, title: "Open Claude") { Text("Tap the button below. Sign in to Claude if it asks. The form already has the name and address.").foregroundStyle(Ink.muted) }
+            AIStep(number: 2, title: "Tap Add, then Connect") { Text("Claude may show Continue more than once. Keep tapping it until you see a \(AppName.text) page.").foregroundStyle(Ink.muted) }
+            AIStep(number: 3, title: "Tap Open \(AppName.text)") { Text("It’s the button on that page. It brings you back here.").foregroundStyle(Ink.muted) }
+            AIStep(number: 4, title: "Check the details and tap Allow") { Text("This is where you choose to share your budget.").foregroundStyle(Ink.muted) }
+            AIStep(number: 5, title: "Go back to Claude") { Text("The page finishes by itself. Start a chat and paste the test message we give you. If Claude can’t see it, tap +, then Connectors, and turn on \(AppName.text).").foregroundStyle(Ink.muted) }
             Button("Open Claude") { openURL(AIConnectionsClient.addToClaude) }.buttonStyle(PrimaryButton()).padding(.vertical, 6).listRowSeparator(.hidden).accessibilityIdentifier("ai-open-claude")
         }
         Section {
@@ -232,12 +273,31 @@ private struct AIConnectionSetup: View {
     }
     @ViewBuilder private var chatgpt: some View {
         Section {
-            AIStep(number: 1, title: "Send the steps to your computer") { Text("ChatGPT only lets you add \(AppName.text) on its website. Use AirDrop, or email it to yourself.").foregroundStyle(Ink.muted) }
+            AIStep(number: 1, title: "Send the steps to your computer") { Text("ChatGPT only lets you add \(AppName.text) on its website. Use AirDrop, or email the link to yourself, then open it on the computer.").foregroundStyle(Ink.muted) }
             ShareLink(item: AIConnectionsClient.setupPage(.chatgpt)) { Text("Send to My Computer") }.buttonStyle(PrimaryButton()).padding(.vertical, 6).listRowSeparator(.hidden).accessibilityIdentifier("ai-send-chatgpt")
-            AIStep(number: 2, title: "Follow the page on your computer") { Text("It has everything ready to copy. It ends with a square code.").foregroundStyle(Ink.muted) }
-            AIStep(number: 3, title: "Scan the square, then tap Allow") { Text("Use your iPhone’s Camera. Or type the code under the square:").foregroundStyle(Ink.muted) }
-            AICodeField(review: review)
+            AIStep(number: 2, title: "Add \(AppName.text) in ChatGPT") { Text("On that page, click Open ChatGPT Plugins. In ChatGPT, click +, then Add custom MCP server. Copy the name and address from our page, leave sign-in on OAuth, tick the box and click Create as a plugin.").foregroundStyle(Ink.muted) }
+            AIStep(number: 3, title: "Scan the QR code") { Text("If ChatGPT shows Continue, keep clicking it. It then opens a \(AppName.text) page with a QR code. Scan it here, or with your iPhone’s Camera.").foregroundStyle(Ink.muted) }
+            Button("Scan QR Code", systemImage: "qrcode.viewfinder", action: scan).buttonStyle(PrimaryButton()).padding(.vertical, 6).listRowSeparator(.hidden).accessibilityIdentifier("ai-setup-scan")
+            DisclosureGroup("Can’t scan? Enter the code", isExpanded: $typing) { AICodeField(review: review) }.font(.subheadline).accessibilityIdentifier("ai-code-instead")
+            AIStep(number: 4, title: "Check the details and tap Allow") { Text("The page on your computer finishes by itself.").foregroundStyle(Ink.muted) }
+            AIStep(number: 5, title: "Install it and try it") { Text("Back in ChatGPT, install \(AppName.text). Start a new chat, type @ and choose it. After that it works in ChatGPT on your phone too.").foregroundStyle(Ink.muted) }
         } footer: { Text("Some ChatGPT plans and work accounts don’t allow this. If “Add custom MCP server” isn’t there, yours doesn’t.") }
+    }
+}
+
+/// Something to paste into a new chat, to see the connection work.
+private struct AIPromptRow: View {
+    static let eggs = "Add eggs to my \(AppName.text) grocery list for today."
+    static let budget = "How much can I still spend on groceries this month in \(AppName.text)?"
+    var prompt: String
+    @State private var copied = false
+    var body: some View {
+        HStack(spacing: 12) {
+            Text(prompt).textSelection(.enabled)
+            Spacer(minLength: 0)
+            Button(copied ? "Copied" : "Copy", systemImage: copied ? "checkmark" : "doc.on.doc") { UIPasteboard.general.string = prompt; copied = true }
+                .buttonStyle(.borderless).fontWeight(.semibold).fixedSize().accessibilityLabel(copied ? "Copied" : "Copy: \(prompt)").accessibilityIdentifier(prompt == Self.eggs ? "ai-copy-eggs" : "ai-copy-budget")
+        }
     }
 }
 
@@ -280,12 +340,36 @@ private struct AICodeField: View {
     }
 }
 
+private struct AIScanCode: View {
+    @Environment(\.dismiss) private var dismiss
+    var review: (String) async -> String?
+    var enterCode: () -> Void
+    @State private var busy = false
+    @State private var problem: String?
+    var body: some View {
+        PaperForm {
+            Section {
+                QRCodeScanner { text in Task { await check(text) } }.listRowSeparator(.hidden)
+                if busy { ProgressView("Checking…") }
+                else if let problem { Text(problem).font(.footnote).foregroundStyle(Ink.warning).accessibilityIdentifier("ai-scan-problem") }
+            } footer: { Text("Point your iPhone at the QR code on the \(AppName.text) page on your computer. The code works for 10 minutes.") }
+            Section { Button("Enter a Code Instead", systemImage: "number", action: enterCode).accessibilityIdentifier("ai-scan-enter-code") }
+        }.paperForm().navigationTitle("Scan QR Code").navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
+    }
+    private func check(_ text: String) async {
+        guard !busy else { return }
+        guard let code = AIConnectionCode.scanned(text) else { problem = "That isn’t a \(AppName.text) QR code. Scan the one on the page ChatGPT or Claude opened."; return }
+        busy = true; problem = await review(code); busy = false
+    }
+}
+
 private struct AICodeEntry: View {
     @Environment(\.dismiss) private var dismiss
     var review: (String) async -> String?
     var body: some View {
         PaperForm {
-            Section { AICodeField(review: review, focusNow: true) } footer: { Text("It’s the 8 letters and numbers under the square on your computer. It works for 10 minutes.") }
+            Section { AICodeField(review: review, focusNow: true) } footer: { Text("It’s the 8 letters and numbers under the QR code on your computer. It works for 10 minutes.") }
         }.paperForm().navigationTitle("Enter a Code").navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
     }
@@ -310,13 +394,13 @@ private struct AIConnectionApproval: View {
                     VStack(spacing: 14) {
                         Image(systemName: "checkmark.circle.fill").font(.system(size: 54)).foregroundStyle(Ink.accent).accessibilityHidden(true)
                         Text("Allowed").font(.title2.bold()).foregroundStyle(Ink.heading)
-                        Text("Go back to the \(name) page to finish. It continues by itself.").multilineTextAlignment(.center)
+                        Text("Now go back to the \(name) page. It finishes by itself. If you see Continue, tap it.").multilineTextAlignment(.center)
                     }.frame(maxWidth: .infinity).padding(.vertical, 18).listRowSeparator(.hidden)
                     Button("Done") { dismiss() }.buttonStyle(PrimaryButton()).padding(.vertical, 6).listRowSeparator(.hidden)
                 }
-                Section(caps: "Then try asking") {
-                    Text("“How much can I still spend on groceries this month?”")
-                    if canChange { Text("“Add $12 for lunch today.”") }
+                Section(caps: "Then paste this to test it") {
+                    AIPromptRow(prompt: canChange ? AIPromptRow.eggs : AIPromptRow.budget)
+                    if canChange { Text("Eggs should show up in Groceries in \(AppName.text).").font(.footnote).foregroundStyle(Ink.muted) }
                 }
             } else if store.cloudConflict != nil {
                 AIConflictChoice()

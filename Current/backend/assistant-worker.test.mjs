@@ -50,7 +50,10 @@ test('OAuth + native approval + MCP save isolate users, enforce scopes, preserve
     await call('/v3/authorize/' + (shortCode.startsWith('A') ? 'B' : 'A') + shortCode.slice(1), { uid: 'alice', status: 404 });
     const cookie = page.headers.getSetCookie().map(c => c.split(';')[0]).join('; ');
     await call('/v3/authorize/' + input.id, { uid: 'bob', method: 'POST', status: 409 });
+    const listed = async () => (await (await call('/v3/connections', { uid: 'alice' })).json()).connections.length;
+    const before = await listed();
     await call('/v3/authorize/' + input.id, { uid: 'alice', method: 'POST' });
+    assert.equal(await listed(), before, 'Allow alone is not a connection');
     // A valid approval proof must not authorize a different browser consent.
     const otherClient = await (await call('/oauth/register', { method: 'POST', body: { client_name: 'Unapproved client', redirect_uris: ['https://other-client.example/callback'], token_endpoint_auth_method: 'none', grant_types: ['authorization_code'], response_types: ['code'] }, status: 201 })).json();
     const otherQuery = new URLSearchParams(query); otherQuery.set('state', 'other-consent');
@@ -61,6 +64,7 @@ test('OAuth + native approval + MCP save isolate users, enforce scopes, preserve
     await call('/oauth/poll', { method: 'POST', body: { ...input, handle: otherInput.handle }, headers: { Origin: base, Cookie: otherCookie }, status: 403 });
     await call('/oauth/poll', { method: 'POST', body: input, headers: { Origin: 'https://evil.example', Cookie: cookie }, status: 403 });
     const completed = await (await call('/oauth/poll', { method: 'POST', body: input, headers: { Origin: base, Cookie: cookie } })).json();
+    assert.equal(await listed(), before + 1, 'It is connected as soon as the AI page finishes');
     const redirect = new URL(completed.redirectTo); assert.equal(redirect.searchParams.get('state'), 'test-state');
     const form = new URLSearchParams({ grant_type: 'authorization_code', code: redirect.searchParams.get('code'), client_id: client.client_id, redirect_uri: client.redirect_uris[0], code_verifier: verifier, resource: base + '/mcp' });
     const r = await call('/oauth/token', { method: 'POST', body: form.toString(), headers: { 'Content-Type': 'application/x-www-form-urlencoded' } });
@@ -121,6 +125,17 @@ test('OAuth + native approval + MCP save isolate users, enforce scopes, preserve
     await call('/v3/connections/' + encodeURIComponent(grants[0].id), { uid: 'bob', method: 'DELETE', status: 404 });
     await call('/v3/connections/' + encodeURIComponent(grants[0].id), { uid: 'alice', method: 'DELETE' });
     assert.equal((await mcp(token, 'tender_context', {}, 401)).error, 'invalid_token');
+    // Listing grants can lag behind. The phone must still see, and be able to end, a new connection.
+    const early = await connect(), kv = await mf.getKVNamespace('OAUTH_KV');
+    const hidden = (await kv.list({ prefix: 'grant:' })).keys, saved_ = await Promise.all(hidden.map(async key => [key.name, await kv.get(key.name)]));
+    for (const [name] of saved_) await kv.delete(name);
+    const unlisted = (await (await call('/v3/connections', { uid: 'alice' })).json()).connections;
+    assert.deepEqual(unlisted.map(c => c.provider), ['chatgpt']);
+    for (const [name, value] of saved_) await kv.put(name, value);
+    assert.equal((await mcp(early, 'tender_context')).isError, undefined);
+    await call('/v3/connections/' + unlisted[0].id, { uid: 'bob', method: 'DELETE', status: 404 });
+    await call('/v3/connections/' + unlisted[0].id, { uid: 'alice', method: 'DELETE' });
+    assert.deepEqual((await (await call('/v3/connections', { uid: 'alice' })).json()).connections, []);
     const impostor = await (await call('/oauth/register', { method: 'POST', body: { client_name: 'ChatGPT', redirect_uris: ['https://chatgpt.com/tender-test-callback'], token_endpoint_auth_method: 'none', grant_types: ['authorization_code', 'refresh_token'], response_types: ['code'] }, status: 201 })).json();
     const genericToken = await connect('ledger.read ledger.write', impostor);
     const genericContext = (await mcp(genericToken, 'tender_context')).structuredContent;

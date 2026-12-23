@@ -18,9 +18,11 @@ Everything starts in Settings → AI Connections. There is no separate step to t
 
 **ChatGPT, once on a computer**
 
-ChatGPT adds outside apps only on its website, and has no link that fills in the details. Tap Connect beside ChatGPT to get the setup page address. That page lists the ChatGPT steps with copy buttons. At the end, scan the square with the iPhone Camera, or type the 8-character code under Settings → AI Connections → Enter a Code.
+ChatGPT adds outside apps only on its website, and has no link that fills in the details. Tap Connect beside ChatGPT to get the setup page address. That page lists the ChatGPT steps with copy buttons. At the end, tap Scan QR Code in Settings → AI Connections, or use the iPhone Camera. The 8-character code under Enter a Code Instead is the backup.
 
 Steps inside Claude and ChatGPT (their sign-in, Add or Create, Connect, and turning the connection on in a chat) can't be removed by this app. Being listed in their directories would remove the steps that add the address. Which plans can add a connection is decided by each product.
+
+After Allow, the row waits for the AI's own page to finish, then says Connected. The list is checked again whenever the app comes back to the front. To disconnect, tap Connected, then Disconnect.
 
 A connection ends 30 days after it is made; the screen shows the date. Connecting again uses the same steps.
 

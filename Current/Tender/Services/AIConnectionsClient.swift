@@ -23,6 +23,11 @@ struct AIAuthorizationRequest: Codable, Identifiable {
 /// What a person can type, paste or scan to continue a connection: the 8-character
 /// code from the sign-in page, its full code, or the page's link into the app.
 enum AIConnectionCode {
+    /// A QR code can hold anything, so only the app's own connection link counts.
+    static func scanned(_ text: String) -> String? {
+        guard let link = URLComponents(string: text), link.scheme == "tender", link.host == "ai-connect" else { return nil }
+        return read(text)
+    }
     static func read(_ text: String) -> String? {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         let value = URLComponents(string: trimmed)?.queryItems?.first(where: { $0.name == "request" })?.value ?? trimmed

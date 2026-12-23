@@ -46,11 +46,16 @@ export class AssistantLedgerVault {
         const data = await body(request), route = new URL(request.url).pathname;
         const result = () => ({ revision: state.revision, epoch: state.epoch, connected: state.connected, ledger: state.ledger, events: state.events });
         if (route === '/snapshot') return json(result());
-        if (route === '/connections') return json({ connections: state.connected ? Object.entries(state.connections ?? {}).filter(([, c]) => !c.revoked && c.expires > Date.now()).map(([id, c]) => ({ id, provider: c.provider, expires: c.expires })) : [] });
+        if (route === '/connections') return json({ connections: state.connected ? Object.entries(state.connections ?? {}).filter(([, c]) => !c.revoked && c.expires > Date.now()).map(([id, c]) => ({ id, provider: c.provider, expires: c.expires, finished: c.finished ?? null })) : [] });
         if (route === '/grant') {
           if (!state.connected || !ticketPattern.test(data.connectionID ?? '') || !['chatgpt', 'claude', 'assistant'].includes(data.provider)) return json({ error: 'Cloud connection is unavailable.' }, 403);
           state.connections ??= {}; state.connections[data.connectionID] ??= { provider: data.provider, expires: Date.now() + 30 * 86400000, revoked: false };
           await storage.save(state); return json({ epoch: state.epoch });
+        }
+        if (route === '/finish') {
+          const connection = state.connections?.[data.connectionID];
+          if (connection) { connection.finished = Date.now(); await storage.save(state); }
+          return json({ finished: Boolean(connection) });
         }
         if (route === '/revoke') {
           if (state.connections?.[data.connectionID]) state.connections[data.connectionID].revoked = true;
@@ -184,6 +189,8 @@ function makeProvider(base) {
             const taken = await ticketCall(env, input.id, 'take', { proof: input.proof, handle: input.handle });
             if (!taken.ok) return taken;
             const { redirectTo } = await env.OAUTH_PROVIDER.completeAuthorization({ request: consent.request, userId: value.owner, scope: value.scope, metadata: { provider: value.provider, epoch: value.epoch, connectionID: value.connectionID }, props: { owner: value.owner, epoch: value.epoch, provider: value.provider, connectionID: value.connectionID } });
+            // Only speeds up the phone's "Connected". The connection works without it.
+            await ledgerCall(env, value.owner, 'finish', { connectionID: value.connectionID }).catch(() => {});
             consent.headers.set('Content-Type', 'application/json'); consent.headers.set('Cache-Control', 'no-store');
             return new Response(JSON.stringify({ redirectTo }), { headers: consent.headers });
           } catch { return json({ error: 'This sign-in window expired or was already used. Start again.' }, 400); }
@@ -204,18 +211,24 @@ function makeProvider(base) {
           if (path === '/v3/connections' && request.method === 'GET') {
             const grants = await env.OAUTH_PROVIDER.listUserGrants(owner);
             const active = (await (await ledgerCall(env, owner, 'connections')).json()).connections;
-            return json({ connections: grants.items.flatMap(g => {
-              const known = active.find(c => c.id === g.metadata?.connectionID);
-              return known ? [{ id: g.id, provider: g.metadata?.provider ?? 'assistant', scopes: g.scope, expiresAt: new Date(known.expires).toISOString() }] : [];
+            // The grant list can lag a minute or more behind a new connection, so a just-finished one counts without it.
+            return json({ connections: active.flatMap(c => {
+              const grant = grants.items.find(g => g.metadata?.connectionID === c.id);
+              if (!grant && !(c.finished > Date.now() - 300000)) return [];
+              return [{ id: grant?.id ?? c.id, provider: c.provider, scopes: grant?.scope ?? scopes, expiresAt: new Date(c.expires).toISOString() }];
             }) });
           }
           if (path.startsWith('/v3/connections/') && request.method === 'DELETE') {
             const id = decodeURIComponent(path.slice('/v3/connections/'.length));
             const grants = await env.OAUTH_PROVIDER.listUserGrants(owner);
-            const grant = grants.items.find(g => g.id === id);
-            if (!grant) return json({ error: 'Connection not found.' }, 404);
-            await ledgerCall(env, owner, 'revoke', { connectionID: grant.metadata?.connectionID });
-            await env.OAUTH_PROVIDER.revokeGrant(id, owner); return json({ disconnected: true });
+            const grant = grants.items.find(g => g.id === id || g.metadata?.connectionID === id);
+            const connectionID = grant?.metadata?.connectionID ?? id;
+            const active = (await (await ledgerCall(env, owner, 'connections')).json()).connections;
+            if (!grant && !active.some(c => c.id === connectionID)) return json({ error: 'Connection not found.' }, 404);
+            // The ledger refuses a revoked connection at once, even while its grant is still being listed.
+            await ledgerCall(env, owner, 'revoke', { connectionID });
+            if (grant) await env.OAUTH_PROVIDER.revokeGrant(grant.id, owner);
+            return json({ disconnected: true });
           }
           if (path.startsWith('/v3/authorize/')) {
             let id = path.slice('/v3/authorize/'.length);

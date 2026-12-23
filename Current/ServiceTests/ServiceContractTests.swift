@@ -122,6 +122,11 @@ final class ServiceContractTests: XCTestCase {
         XCTAssertEqual(AIConnectionCode.read("tender://ai-connect?request=" + full), full)
         for bad in ["", "ABCD234", "ABCD-23456", "ABCD-234O", "ABCD-2341", "../health", "tender://ai-connect?request=short"] { XCTAssertNil(AIConnectionCode.read(bad), bad) }
     }
+    func testOnlyTheAppsOwnQRCodeStartsAConnection() {
+        let full = String(repeating: "ab", count: 32)
+        XCTAssertEqual(AIConnectionCode.scanned("tender://ai-connect?request=" + full), full)
+        for other in ["", full, "ABCD-2345", "https://example.com/?request=" + full, "tender://shopping?request=" + full, "tender://ai-connect"] { XCTAssertNil(AIConnectionCode.scanned(other), other) }
+    }
     func testAddToClaudeLinkFillsInTheForm() {
         let link = AIConnectionsClient.addToClaude.absoluteString
         XCTAssertTrue(link.hasPrefix("https://claude.ai/customize/connectors?modal=add-custom-connector&connectorName="))
