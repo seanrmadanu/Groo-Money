@@ -1322,6 +1322,11 @@ final class TenderUITests: XCTestCase {
         // The price comes last, so the keyboard is still open below the budget check.
         enter("shopping-unit-price", "2.50")
         XCTAssertTrue(app.keyboards.firstMatch.exists)
+        tap(app.buttons["shopping-hide-keyboard"])
+        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
+        tap(app.textFields["shopping-unit-price"])
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
+        saveScreen("Shopping with the number keyboard open")
         tap(app.buttons["shopping-add-cart"])
         XCTAssertTrue(app.staticTexts["shopping-cart-confirmation"].waitForExistence(timeout: 5), "Add to Cart missed the tap")
     }
