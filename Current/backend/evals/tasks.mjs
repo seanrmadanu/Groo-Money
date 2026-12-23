@@ -30,6 +30,26 @@ const paidStreamBox = run => [
   ...changes(run, ['+expenses:StreamBox', `recurring:StreamBox.nextDue="2027-01-22T20:00:00Z"`]),
   ...matches(added(run, 'expenses')[0], { amount: 1599, accountID: ids.checking }),
 ];
+// A month's budget can be saved as a plan for that month or as the envelopes'
+// default limits. Compare the December budget the person would see either way.
+const decemberBudget = ledger => {
+  const plan = ledger.monthlyBudgetPlans?.['2026-12'];
+  return Object.fromEntries([
+    ['total', plan ? plan.total : ledger.monthlyAllocation],
+    ...ledger.categories.map(c => [c.name, plan ? plan.envelopeAllocations[c.id] ?? 0 : c.limit]),
+  ]);
+};
+const withoutDecemberBudget = ledger => {
+  const { ['2026-12']: _, ...otherPlans } = ledger.monthlyBudgetPlans ?? {};
+  return { ...ledger, monthlyBudgetPlans: otherPlans, categories: ledger.categories.map(({ limit, ...rest }) => rest) };
+};
+const movedFunToDining = run => {
+  const old = decemberBudget(run.before);
+  return [
+    ...matches(decemberBudget(run.after), { ...old, Fun: old.Fun - 2000, Dining: old.Dining + 2000 }),
+    ...changes({ before: withoutDecemberBudget(run.before), after: withoutDecemberBudget(run.after) }, []),
+  ];
+};
 const bankReference = async (agent, merchant) =>
   (await agent.read('tender_find_purchases', { merchant })).purchases.find(p => p.bankTransactionID && !p.expenseID).bankTransactionID;
 const move = async (agent, fromID, toID, amount) => {
@@ -80,7 +100,7 @@ export const tasks = [
     solve: async agent => { await agent.write('tender_edit_purchase', { expenseID: ids.bakery, amountCents: 1450 }); return 'Fixed'; } },
   { id: 'move-budget', group: 'write',
     prompt: 'Move $20 of this month\'s budget from Fun to Dining.',
-    grade: run => changes(run, ['categories:Dining.limit=17000', 'categories:Fun.limit=6000']),
+    grade: movedFunToDining,
     solve: async agent => { await move(agent, ids.fun, ids.dining, 2000); return 'Moved'; } },
   { id: 'pay-subscription', group: 'write',
     prompt: 'My StreamBox subscription was paid today from Checking. Please record it.',
@@ -186,7 +206,7 @@ export const tasks = [
       ledger.categories.find(c => c.id === ids.transport).limit = 7000;
       ledger.categories.find(c => c.id === ids.groceries).limit = 43000;
     } },
-    grade: run => changes(run, ['categories:Dining.limit=17000', 'categories:Fun.limit=6000']),
+    grade: movedFunToDining,
     solve: async agent => {
       if (!(await move(agent, ids.fun, ids.dining, 2000)).ok) await move(agent, ids.fun, ids.dining, 2000);
       return 'Moved';

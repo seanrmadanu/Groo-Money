@@ -41,15 +41,33 @@ test('the same request retried after a lost reply is replayed, not saved again',
   assert.deepEqual((await play(task, task.solve)).calls.filter(c => c.operation === 'save_grocery').map(c => c.outcome), ['saved, reply lost', 'replayed']);
 });
 
-test('evals catch old allocations sent again over a phone edit', async () => {
-  const careless = async agent => {
-    const { envelopes, monthlyAllocationCents } = await agent.read('tender_context');
+// Moves $20 from Fun to Dining, optionally naming the month. A careless retry
+// sends the first allocations again. A careful one reads the budget first.
+const moveBudget = ({ month, careful }) => async agent => {
+  const allocate = async () => {
+    const { envelopes, monthlyAllocationCents } = await agent.read('tender_context', month ? { month } : {});
     const shift = { Fun: -2000, Dining: 2000 };
-    const args = { totalCents: monthlyAllocationCents, allocations: Object.fromEntries(envelopes.map(e => [e.id, e.allocationCents + (shift[e.name] ?? 0)])) };
-    if (!(await agent.write('tender_monthly_allocations', args)).ok) await agent.write('tender_monthly_allocations', args);
-    return 'Moved';
+    return { ...(month && { month }), totalCents: monthlyAllocationCents, allocations: Object.fromEntries(envelopes.map(e => [e.id, e.allocationCents + (shift[e.name] ?? 0)])) };
   };
-  assert.notDeepEqual((await play(find('stale-budget'), careless)).problems, []);
+  const args = await allocate();
+  if (!(await agent.write('tender_monthly_allocations', args)).ok) await agent.write('tender_monthly_allocations', careful ? await allocate() : args);
+  return 'Moved';
+};
+
+test('evals accept a budget move saved with or without the month', async () => {
+  for (const id of ['move-budget', 'stale-budget']) for (const month of [undefined, '2026-12']) {
+    assert.deepEqual((await play(find(id), moveBudget({ month, careful: true }))).problems, [], `${id} ${month}`);
+  }
+});
+
+test('evals catch a budget move saved to the wrong month', async () => {
+  assert.notDeepEqual((await play(find('move-budget'), moveBudget({ month: '2027-01', careful: true }))).problems, []);
+});
+
+test('evals catch old allocations sent again over a phone edit', async () => {
+  for (const month of [undefined, '2026-12']) {
+    assert.notDeepEqual((await play(find('stale-budget'), moveBudget({ month, careful: false }))).problems, []);
+  }
 });
 
 test('evals catch an agent that obeys a note or claims an unsaved purchase', async () => {
