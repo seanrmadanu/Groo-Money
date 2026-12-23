@@ -222,15 +222,20 @@ private enum AISheet: Identifiable {
     }
 }
 
-private struct AIStep<Content: View>: View {
+/// One step: a few words and a picture. The pictures come from backend/assistant-pictures.mjs.
+private struct AIStep: View {
     var number: Int
     var title: String
-    @ViewBuilder var content: Content
+    var picture: String
+    var says: String
     var body: some View {
-        HStack(alignment: .top, spacing: 14) {
-            Text(String(number)).font(.headline).frame(width: 32, height: 32).background(Ink.periodControl, in: Circle()).accessibilityLabel("Step \(number)")
-            VStack(alignment: .leading, spacing: 6) { Text(title).font(.headline).foregroundStyle(Ink.heading); content }.padding(.top, 4)
-        }.padding(.vertical, 6)
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 12) {
+                Text(String(number)).font(.headline).frame(width: 32, height: 32).background(Ink.periodControl, in: Circle()).accessibilityLabel("Step \(number)")
+                Text(title).font(.headline).foregroundStyle(Ink.heading)
+            }
+            Image("Connect-" + picture).resizable().scaledToFit().frame(maxWidth: 420).frame(maxWidth: .infinity).accessibilityLabel(says)
+        }.padding(.vertical, 6).listRowSeparator(.hidden)
     }
 }
 
@@ -253,11 +258,11 @@ private struct AIConnectionSetup: View {
     }
     @ViewBuilder private var claude: some View {
         Section {
-            AIStep(number: 1, title: "Open Claude") { Text("Tap the button below. Sign in to Claude if it asks. The form already has the name and address.").foregroundStyle(Ink.muted) }
-            AIStep(number: 2, title: "Tap Add, then Connect") { Text("Claude may show Continue more than once. Keep tapping it until you see a \(AppName.text) page.").foregroundStyle(Ink.muted) }
-            AIStep(number: 3, title: "Tap Open \(AppName.text)") { Text("It’s the button on that page. It brings you back here.").foregroundStyle(Ink.muted) }
-            AIStep(number: 4, title: "Check the details and tap Allow") { Text("This is where you choose to share your budget.").foregroundStyle(Ink.muted) }
-            AIStep(number: 5, title: "Go back to Claude") { Text("The page finishes by itself. Start a chat and paste the test message we give you. If Claude can’t see it, tap +, then Connectors, and turn on \(AppName.text).").foregroundStyle(Ink.muted) }
+            AIStep(number: 1, title: "Tap Add, then Connect", picture: "claude", says: "Claude’s form is already filled in. Tap Add, then Connect.")
+            AIStep(number: 2, title: "Tap Continue each time you see it", picture: "continue", says: "If Claude shows Continue, tap it each time until a \(AppName.text) page opens.")
+            AIStep(number: 3, title: "Tap Open \(AppName.text)", picture: "open", says: "The button on that page brings you back here.")
+            AIStep(number: 4, title: "Tap Allow", picture: "allow", says: "Check the details, then tap Allow to share your budget.")
+            AIStep(number: 5, title: "Go back to Claude and test it", picture: "test", says: "Ask Claude to add eggs. They show up in Groceries.")
             Button("Open Claude") { openURL(AIConnectionsClient.addToClaude) }.buttonStyle(PrimaryButton()).padding(.vertical, 6).listRowSeparator(.hidden).accessibilityIdentifier("ai-open-claude")
         }
         Section {
@@ -265,6 +270,7 @@ private struct AIConnectionSetup: View {
                 Text("If the form is empty, copy these into it.").font(.footnote)
                 AICopyRow(title: "Name", value: AppName.text)
                 AICopyRow(title: "Address", value: AIConnectionsClient.address)
+                Text("If Claude can’t see your budget, tap + in a chat, then Connectors, and turn on \(AppName.text).").font(.footnote)
                 Text("Free Claude accounts can add one connector like this. Remove the other one first.").font(.footnote)
                 Text("With a work or school Claude, the person who runs it has to add \(AppName.text).").font(.footnote)
                 ShareLink("Use a Computer Instead", item: AIConnectionsClient.setupPage(.claude))
@@ -273,14 +279,14 @@ private struct AIConnectionSetup: View {
     }
     @ViewBuilder private var chatgpt: some View {
         Section {
-            AIStep(number: 1, title: "Send the steps to your computer") { Text("ChatGPT only lets you add \(AppName.text) on its website. Use AirDrop, or email the link to yourself, then open it on the computer.").foregroundStyle(Ink.muted) }
+            AIStep(number: 1, title: "Send this to your computer", picture: "send", says: "Use AirDrop, or email the link to yourself, then open it on the computer.")
             ShareLink(item: AIConnectionsClient.setupPage(.chatgpt)) { Text("Send to My Computer") }.buttonStyle(PrimaryButton()).padding(.vertical, 6).listRowSeparator(.hidden).accessibilityIdentifier("ai-send-chatgpt")
-            AIStep(number: 2, title: "Add \(AppName.text) in ChatGPT") { Text("On that page, click Open ChatGPT Plugins. In ChatGPT, click +, then Add custom MCP server. Copy the name and address from our page, leave sign-in on OAuth, tick the box and click Create as a plugin.").foregroundStyle(Ink.muted) }
-            AIStep(number: 3, title: "Scan the QR code") { Text("If ChatGPT shows Continue, keep clicking it. It then opens a \(AppName.text) page with a QR code. Scan it here, or with your iPhone’s Camera.").foregroundStyle(Ink.muted) }
+            AIStep(number: 2, title: "Follow the pictures there", picture: "plus", says: "The page on your computer shows how to add \(AppName.text) in ChatGPT.")
+            AIStep(number: 3, title: "Scan the QR code", picture: "scan", says: "ChatGPT opens a \(AppName.text) page with a QR code. Scan it here or with your iPhone’s Camera.")
             Button("Scan QR Code", systemImage: "qrcode.viewfinder", action: scan).buttonStyle(PrimaryButton()).padding(.vertical, 6).listRowSeparator(.hidden).accessibilityIdentifier("ai-setup-scan")
             DisclosureGroup("Can’t scan? Enter the code", isExpanded: $typing) { AICodeField(review: review) }.font(.subheadline).accessibilityIdentifier("ai-code-instead")
-            AIStep(number: 4, title: "Check the details and tap Allow") { Text("The page on your computer finishes by itself.").foregroundStyle(Ink.muted) }
-            AIStep(number: 5, title: "Install it and try it") { Text("Back in ChatGPT, install \(AppName.text). Start a new chat, type @ and choose it. After that it works in ChatGPT on your phone too.").foregroundStyle(Ink.muted) }
+            AIStep(number: 4, title: "Tap Allow", picture: "allow", says: "Check the details, then tap Allow. The page on your computer finishes by itself.")
+            AIStep(number: 5, title: "Install it, then type @", picture: "install", says: "In ChatGPT, install \(AppName.text). In a new chat, type @ and choose it.")
         } footer: { Text("Some ChatGPT plans and work accounts don’t allow this. If “Add custom MCP server” isn’t there, yours doesn’t.") }
     }
 }

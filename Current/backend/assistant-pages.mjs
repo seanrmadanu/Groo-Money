@@ -1,4 +1,5 @@
 import qrcode from 'qrcode-generator';
+import { picture } from './assistant-pictures.mjs';
 
 export const appName = 'Groo Money';
 const testPrompt = `Add eggs to my ${appName} grocery list for today.`;
@@ -31,6 +32,7 @@ h1{font-size:26px;line-height:1.2;margin:0 0 10px}h2{font-size:19px;margin:28px 
 .status{border-top:1px solid var(--rule);margin:22px 0 0;padding:16px 0 0;text-align:center}.warn{background:var(--quiet);border-radius:16px;padding:14px}details{margin:14px 0 0}
 ol{list-style:none;counter-reset:step;margin:18px 0;padding:0}li{counter-increment:step;position:relative;padding:0 0 20px 44px}li:before{content:counter(step);position:absolute;left:0;top:-2px;width:30px;height:30px;border-radius:50%;background:var(--quiet);font-weight:600;text-align:center;line-height:30px}
 .row{display:flex;gap:10px;align-items:center;background:var(--quiet);border-radius:14px;padding:10px 10px 10px 14px;margin:8px 0 0}.row span{flex:1;min-width:0;overflow-wrap:anywhere;font-size:15px}.copy{width:auto;background:var(--card);color:var(--ink);padding:9px 14px;font-size:15px;border-radius:12px}
+.picture{display:block;width:100%;height:auto;margin:10px 0 0;font-family:-apple-system,system-ui,sans-serif}
 .phone{display:none}@media(pointer:coarse){.phone{display:block}.computer{display:none}}`;
 const shell = (title, nonce, content) => `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escape(title)}</title><style nonce="${nonce}">${style}</style><main>${content}</main></html>`;
 
@@ -45,8 +47,8 @@ export function consentPage({ details, provider, id, code, proof, handle, nonce 
   <a class="main" href="${native}">Open ${appName}</a>
   <details><summary>${appName} is on a different phone</summary><p class="muted">On that phone, open Settings, then AI Connections, then Enter a Code Instead.</p><span class="code">${shown}</span></details></div>
   <div class="computer"><p><strong>Scan this QR code with your iPhone.</strong></p>${square(native)}
-  <ol><li>Open ${appName} on your iPhone. Go to <strong>Settings</strong>, then <strong>AI Connections</strong>, then <strong>Scan QR Code</strong>.<br><small>Your iPhone’s Camera app works too. Tap the link it shows.</small></li>
-  <li>Point your iPhone at the code above.</li><li>Check the details and tap <strong>Allow</strong>. This page finishes by itself.</li></ol>
+  <ol><li><strong>Find the scanner</strong> in ${appName}, or use your iPhone’s Camera.${picture('find')}</li>
+  <li><strong>Scan, then tap Allow.</strong>${picture('allow')}</li></ol>
   <details><summary>Can’t scan? Use a code instead</summary><p class="muted">In ${appName}, open Settings, then AI Connections, then Enter a Code Instead. Type this:</p><span class="code">${shown}</span></details></div>
   <p class="status" id="status" role="status">Waiting for you to tap Allow in ${appName}…</p>
   <button class="quiet" id="continue">I tapped Allow and nothing happened</button>
@@ -61,21 +63,24 @@ export const claudeLink = base => 'https://claude.ai/customize/connectors?' + ne
 /** Public help page. It holds no account information and needs no sign-in. */
 export function setupPage(base, provider, nonce) {
   const copy = (label, value) => `<div class="row"><span>${escape(value)}</span><button class="copy" data-copy="${escape(value)}" aria-label="Copy ${label}">Copy</button></div>`;
-  const chatgpt = `<h1>Add ${appName} to ChatGPT</h1><p>You do this once, on a computer. Keep your iPhone nearby, with ${appName} signed in.</p><ol>
-  <li><a class="main" href="https://chatgpt.com/plugins" target="_blank" rel="noopener">Open ChatGPT Plugins</a><small>It opens in a new tab. Sign in to ChatGPT if it asks, and keep this page open.</small></li>
-  <li>Click the <strong>+</strong> button, then <strong>Add custom MCP server</strong>.<br><small>If you don’t see it, your ChatGPT plan or workspace doesn’t allow it.</small></li>
-  <li>Copy these two into the form.${copy('name', appName)}${copy('server address', base + '/mcp')}</li>
-  <li>Leave sign-in on <strong>OAuth</strong>. Tick the box to continue, then click <strong>Create as a plugin</strong>. ChatGPT warns you because it hasn’t reviewed ${appName}.</li>
-  <li>ChatGPT opens a ${appName} page with a QR code. On your iPhone, open ${appName}, go to <strong>Settings</strong>, then <strong>AI Connections</strong>, and tap <strong>Scan QR Code</strong>.<br><small>If ChatGPT shows Continue, keep clicking it until you see the QR code. If the page doesn’t open, choose Connect or Sign in next to ${appName} in ChatGPT.</small></li>
-  <li>Scan the code, check the details and tap <strong>Allow</strong>. The page finishes by itself.</li>
-  <li>Back in ChatGPT, install ${appName}. In a new chat, type <strong>@</strong> and choose it.</li>
-  <li>Paste this to test it. Eggs should show up in Groceries on your phone.${copy('test message', testPrompt)}</li></ol>`;
-  const claude = `<h1>Add ${appName} to Claude</h1><p>The name and address are filled in for you.</p><ol>
+  const stuck = lines => `<details><summary>Stuck?</summary>${lines.map(text => `<p class="muted">${text}</p>`).join('')}</details>`;
+  const test = `<li><strong>Test it.</strong> Paste this in a new chat.${copy('test message', testPrompt)}${picture('test')}</li></ol>`;
+  const chatgpt = `<h1>Add ${appName} to ChatGPT</h1><p>Once, on a computer, with your iPhone nearby.</p><ol>
+  <li><a class="main" href="https://chatgpt.com/plugins" target="_blank" rel="noopener">Open ChatGPT Plugins</a></li>
+  <li><strong>Click +, then Add custom MCP server.</strong>${picture('plus')}</li>
+  <li><strong>Fill in the form.</strong> Copy these two.${copy('name', appName)}${copy('server address', base + '/mcp')}${picture('form')}</li>
+  <li><strong>Click Continue</strong> each time you see it.${picture('continue')}</li>
+  <li><strong>Scan the QR code</strong> with ${appName}.${picture('scan')}</li>
+  <li><strong>Tap Allow</strong> on your iPhone.${picture('allow')}</li>
+  <li><strong>Install it, then type @</strong> in a new chat.${picture('install')}</li>
+  ${test}${stuck(['No Add custom MCP server? Your ChatGPT plan or workspace doesn’t allow it.', `ChatGPT warns you about the form because it hasn’t reviewed ${appName}.`, `No QR code? Choose Connect or Sign in next to ${appName} in ChatGPT.`, `The scanner is in ${appName} under Settings, then AI Connections, then Scan QR Code.`])}`;
+  const claude = `<h1>Add ${appName} to Claude</h1><p>The form is already filled in for you.</p><ol>
   <li><a class="main" href="${escape(claudeLink(base))}" target="_blank" rel="noopener">Open Claude</a></li>
-  <li>Click <strong>Add</strong>, then <strong>Connect</strong>.<br><small>Claude may show Continue more than once. Keep clicking it until you see a ${appName} page.</small></li>
-  <li>A ${appName} page opens with a QR code. On your iPhone, open ${appName}, go to <strong>Settings</strong>, then <strong>AI Connections</strong>, and tap <strong>Scan QR Code</strong>.</li>
-  <li>Scan the code, check the details and tap <strong>Allow</strong>. The page finishes by itself.</li>
-  <li>Start a chat and paste this to test it. Eggs should show up in Groceries on your phone.${copy('test message', testPrompt)}<small>If Claude can’t see your budget, click <strong>+</strong>, then <strong>Connectors</strong>, and turn on ${appName}.</small></li></ol>
+  <li><strong>Click Add, then Connect.</strong>${picture('claude')}</li>
+  <li><strong>Click Continue</strong> each time you see it.${picture('continue')}</li>
+  <li><strong>Scan the QR code</strong> with ${appName}.${picture('scan')}</li>
+  <li><strong>Tap Allow</strong> on your iPhone.${picture('allow')}</li>
+  ${test}${stuck([`Claude can’t see your budget? In a chat, click +, then Connectors, and turn on ${appName}.`, `The scanner is in ${appName} under Settings, then AI Connections, then Scan QR Code.`])}
   <details><summary>The form was empty</summary>${copy('name', appName)}${copy('server address', base + '/mcp')}</details>`;
   const other = provider === 'chatgpt' ? '<a href="/connect/claude" class="quiet">Using Claude instead?</a>' : '<a href="/connect/chatgpt" class="quiet">Using ChatGPT instead?</a>';
   return shell(`Add ${appName}`, nonce, (provider === 'chatgpt' ? chatgpt : claude) + other + `<script nonce="${nonce}">for(const b of document.querySelectorAll('[data-copy]'))b.onclick=async()=>{try{await navigator.clipboard.writeText(b.dataset.copy);b.textContent='Copied'}catch{getSelection().selectAllChildren(b.previousElementSibling)}}</script>`);
