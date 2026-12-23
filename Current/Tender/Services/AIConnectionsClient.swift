@@ -1,7 +1,14 @@
 import Foundation
 import UserNotifications
 
-struct AIConnection: Codable, Identifiable { var id: String; var provider: AssistantProvider; var scopes: [String] }
+struct AIConnection: Codable, Identifiable {
+    var id: String
+    var provider: AssistantProvider
+    var scopes: [String]
+    /// Missing from older servers.
+    var expiresAt: String?
+    var expires: Date? { expiresAt.flatMap { try? Date($0, strategy: Date.ISO8601FormatStyle(includingFractionalSeconds: true)) } }
+}
 struct AIConnectionList: Decodable { var connections: [AIConnection] }
 struct AIAuthorizationRequest: Codable, Identifiable {
     var id: String
@@ -12,6 +19,17 @@ struct AIAuthorizationRequest: Codable, Identifiable {
     var scopes: [String]
     var expiresAt: String
     var approved: Bool
+}
+/// What a person can type, paste or scan to continue a connection: the 8-character
+/// code from the sign-in page, its full code, or the page's link into the app.
+enum AIConnectionCode {
+    static func read(_ text: String) -> String? {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let value = URLComponents(string: trimmed)?.queryItems?.first(where: { $0.name == "request" })?.value ?? trimmed
+        if value.range(of: "^[a-fA-F0-9]{64}$", options: .regularExpression) != nil { return value.lowercased() }
+        let short = value.uppercased().filter { $0 != "-" && !$0.isWhitespace }
+        return short.range(of: "^[A-HJKMNP-Z2-9]{8}$", options: .regularExpression) == nil ? nil : short
+    }
 }
 struct AIServiceStatus: Decodable { var configured: Bool }
 struct AIEmptyResponse: Decodable {}
@@ -26,6 +44,16 @@ private final class NoAIRedirects: NSObject, URLSessionTaskDelegate, @unchecked 
 @MainActor
 struct AIConnectionsClient {
     static let server = "https://tender-ai-connections.tender-bank-bridge.workers.dev"
+    static var address: String { server + "/mcp" }
+    /// Opens Claude's own Add form with the name and address filled in.
+    static var addToClaude: URL {
+        var link = URLComponents(string: "https://claude.ai/customize/connectors")!
+        link.queryItems = [.init(name: "modal", value: "add-custom-connector"), .init(name: "connectorName", value: AppName.text)]
+        // URLComponents leaves ":" and "/" as they are, and Claude asks for them encoded.
+        link.percentEncodedQuery! += "&connectorUrl=" + address.addingPercentEncoding(withAllowedCharacters: .alphanumerics)!
+        return link.url!
+    }
+    static func setupPage(_ provider: AssistantProvider) -> URL { URL(string: server + "/connect/" + provider.rawValue)! }
     var auth: AccountAuth?
     var accountScope: String?
     func call<T: Decodable>(_ path: String, method: String = "GET", body: Data? = nil, authenticated: Bool = true) async throws -> T {
@@ -37,13 +65,17 @@ struct AIConnectionsClient {
         #endif
         guard !authenticated || (accountScope != nil && auth?.storageKey == accountScope) else { throw BankError.message("Sign in again to connect an AI assistant.") }
         #if DEBUG && targetEnvironment(simulator)
+        var server = Self.server
         if TestAccounts.isOn {
             var token: String?
             if authenticated, let auth, let accountScope { token = try await auth.bankConfiguration(expectedScope: accountScope).token }
-            return try TestAccounts.cloud(path, method: method, body: body, token: token)
+            guard let local = TestAccounts.localAIServer else { return try TestAccounts.cloud(path, method: method, body: body, token: token) }
+            server = local
         }
+        #else
+        let server = Self.server
         #endif
-        var request = URLRequest(url: URL(string: Self.server)!.appending(path: path))
+        var request = URLRequest(url: URL(string: server)!.appending(path: path))
         request.httpMethod = method; request.timeoutInterval = 25
         request.setValue("application/json", forHTTPHeaderField: "Content-Type"); request.httpBody = body
         if authenticated, let auth, let accountScope { request.setValue("Bearer " + (try await auth.bankConfiguration(expectedScope: accountScope)).token, forHTTPHeaderField: "Authorization") }
@@ -74,11 +106,23 @@ enum AIConnectionsFixture {
     private struct Upload: Decodable { var ledger: Ledger; var expectedRevision: Int }
     static var snapshot = CloudLedgerSnapshot(revision: 0, epoch: 0, connected: false, ledger: nil, events: [])
     private static var didSimulateTimeout = false
+    private static var connections: [AIConnection] = []
+    /// A made-up request: codes starting with C are from ChatGPT, the rest from Claude.
+    static func request(_ code: String) -> AIAuthorizationRequest {
+        let provider: AssistantProvider = code.hasPrefix("C") ? .chatgpt : .claude, site = provider == .chatgpt ? "chatgpt.com" : "claude.ai"
+        return AIAuthorizationRequest(id: code, provider: provider, clientName: provider.name, clientDomain: site, redirectHost: site, scopes: ["ledger.read", "ledger.write"], expiresAt: "", approved: false)
+    }
     static func call<T: Decodable>(_ path: String, method: String, body: Data?) throws -> T {
         var data: Data
+        if path.hasPrefix("v3/authorize/") {
+            let asked = request(String(path.dropFirst("v3/authorize/".count)))
+            if method == "POST" { connections.append(AIConnection(id: asked.id, provider: asked.provider, scopes: asked.scopes)) }
+            return try JSONDecoder.tender.decode(T.self, from: JSONEncoder.tender.encode(asked))
+        }
+        if path.hasPrefix("v3/connections/") { connections.removeAll { path.hasSuffix($0.id) }; return try JSONDecoder.tender.decode(T.self, from: Data("{}".utf8)) }
         if path == "health" { data = Data("{\"configured\":true}".utf8) }
-        else if path == "v3/connections" { data = Data("{\"connections\":[]}".utf8) }
-        else if path == "v3/disconnect" { snapshot.connected = false; snapshot.epoch += 1; snapshot.revision += 1; data = try JSONEncoder.tender.encode(snapshot) }
+        else if path == "v3/connections" { data = try JSONEncoder.tender.encode(["connections": connections]) }
+        else if path == "v3/disconnect" { connections = []; snapshot.connected = false; snapshot.epoch += 1; snapshot.revision += 1; data = try JSONEncoder.tender.encode(snapshot) }
         else if path == "v3/ledger" && method == "PUT" {
             if snapshot.connected, !didSimulateTimeout, ProcessInfo.processInfo.arguments.contains("--ai-timeout-test") {
                 didSimulateTimeout = true

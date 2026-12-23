@@ -5,18 +5,12 @@ struct AIConnectionsView: View {
     @State private var fixturePendingCount = -1
     @Environment(LedgerStore.self) private var store
     @State private var connections: [AIConnection] = []
-    @State private var configured = false
+    @State private var unavailable = false
     @State private var checking = false
     @State private var message: String?
-    @State private var code = ""
-    @State private var authorization: AIAuthorizationRequest?
-    @State private var enable = false
-    @State private var conflictChoice: Bool?
-    private var validCode: String? {
-        let trimmed = code.trimmingCharacters(in: .whitespacesAndNewlines)
-        let parsed = URLComponents(string: trimmed)?.queryItems?.first(where: { $0.name == "request" })?.value ?? trimmed
-        return parsed.range(of: "^[a-fA-F0-9]{64}$", options: .regularExpression) == nil ? nil : parsed.lowercased()
-    }
+    @State private var sheet: AISheet?
+    @State private var stopping = false
+    @State private var leaving: AIConnection?
     var body: some View {
         PaperForm {
             #if DEBUG
@@ -26,60 +20,39 @@ struct AIConnectionsView: View {
                 Button("Add synthetic app changes") { Task { try? AIConnectionsFixture.addAppChanges(); await store.synchronizeCloud() } }.accessibilityIdentifier("ai-fixture-app-settings")
                 if ProcessInfo.processInfo.arguments.contains("--ai-reminder-test") {
                     Button("Seed reminder conflict") { Task { do { try await AIConnectionsFixture.seedReminderConflict(store: store) } catch { store.error = error.localizedDescription } } }.accessibilityIdentifier("ai-fixture-reminder-conflict")
-                    if store.cloudConflict != nil { Button("Resolve synthetic conflict with cloud") { Task { await store.resolveCloudConflict(usePhone: false) } }.accessibilityIdentifier("ai-fixture-resolve-cloud") }
                     Button("Check pending test reminders") { Task { fixturePendingCount = await UNUserNotificationCenter.current().pendingNotificationRequests().filter { $0.identifier == "ai-conflict-fixture" }.count } }.accessibilityIdentifier("ai-check-pending-reminders")
                     Text("\(fixturePendingCount) scheduled test reminders").accessibilityIdentifier("ai-pending-count")
                 }
             }
             #endif
+            AIConflictChoice()
             Section {
-                Label(store.cloudState.enabled ? "Cloud sync is on" : "Stored on this phone", systemImage: store.cloudState.enabled ? "checkmark.icloud" : "iphone")
-                Text("Connect an assistant to \(AppName.text) to manage purchases, groceries, subscriptions, budgets and Archive, or read spending reports. Changes save immediately and show the assistant’s logo. For Settings, your assistant can show you the steps to follow in \(AppName.text).").font(.subheadline)
-                if store.cloudState.enabled {
-                    Button("Disconnect all AI access", role: .destructive) { Task { await store.disconnectAllAI(); await refreshConnections() } }
-                } else {
-                    Button("Enable AI Connections", systemImage: "icloud") { enable = true }.disabled(!configured || !store.canConnectAI).accessibilityIdentifier("ai-enable")
+                Text("Ask Claude or ChatGPT about your budget, or tell it what you bought. You choose who can see it, and you can stop any time.")
+                ForEach([AssistantProvider.claude, .chatgpt], id: \.self) { provider in providerRow(provider) }
+                if !store.canConnectAI { Text("Sign in to your \(AppName.text) account first, then connect here.").font(.footnote) }
+                else if unavailable {
+                    Text("Can’t reach the connection service. Check your internet.").font(.footnote).foregroundStyle(Ink.warning)
+                    Button("Try Again") { Task { await refresh() } }.disabled(checking)
                 }
-                if store.cloudBusy { ProgressView("Syncing your ledger…") }
-                if let warning = store.cloudMessage { Text(warning).font(.footnote).foregroundStyle(Ink.warning) }
-                if !store.canConnectAI { Text("Sign in to your \(AppName.text) account to enable connections.").font(.footnote) }
-                if !configured {
-                    Text("The cloud connection service is not ready or could not be reached. Your phone ledger stays available.").font(.footnote).foregroundStyle(Ink.muted)
-                    Button("Check connection service") { Task { await refresh() } }.disabled(checking)
-                }
-            } footer: { Text("Enabling shares this account’s ledger—including balances, purchases, budgets and notes—with \(AppName.text)’s cloud service. Receipt and profile-photo files stay on this phone. Each AI gets access only after you approve its connection. You can disconnect access here at any time.") }
-            if store.cloudConflict != nil {
-                Section(caps: "Sync needs review") {
-                    Text("The phone and cloud contain conflicting edits. Recovery copies of both will be kept before you choose a version.")
-                    LabeledContent("Phone purchases", value: String(store.ledger.expenses.count))
-                    LabeledContent("Cloud purchases", value: String(store.cloudConflict?.ledger?.expenses.count ?? 0))
-                    Button("Keep phone version") { conflictChoice = true }
-                    Button("Use cloud version") { conflictChoice = false }
+                if store.cloudBusy { ProgressView("Updating what your AI can see…") }
+                if let warning = store.cloudMessage, store.cloudConflict == nil { Text(warning).font(.footnote).foregroundStyle(Ink.warning) }
+                if let message { Text(message).font(.footnote).foregroundStyle(Ink.warning) }
+            } footer: { if let other = connections.first(where: { $0.provider == .assistant }) { Text("Also connected: \(other.provider.name)") } }
+            if !connections.isEmpty, !store.cloudState.enabled, store.cloudConflict == nil, store.canConnectAI {
+                Section {
+                    Text("Your AI is connected, but this phone isn’t sharing with it yet. This happens on a new phone or after reinstalling.").font(.subheadline)
+                    Button("Share from This Phone") { Task { await store.synchronizeCloud(enabling: true) } }.accessibilityIdentifier("ai-share-phone")
                 }
             }
-            Section(caps: "Connect your assistant") {
-                ForEach([AssistantProvider.chatgpt, .claude], id: \.self) { provider in
-                    HStack { AssistantMark(provider: provider, size: 24); Text(provider.name); Spacer(); Text(connections.contains { $0.provider == provider } ? "Connected" : "Not connected").font(.caption).foregroundStyle(Ink.muted) }
-                }
-                Text("In ChatGPT on the web, add \(AppName.text) using Add custom MCP server in Plugins. In Claude, add a custom connector in Connectors. Use this server address:").font(.footnote)
-                Text(AIConnectionsClient.server + "/mcp").font(.caption.monospaced()).textSelection(.enabled)
-                Button("Copy server address", systemImage: "doc.on.doc") { UIPasteboard.general.string = AIConnectionsClient.server + "/mcp" }
-                Text("Their sign-in window gives you a connection code. On iPhone, the button on that page fills it in automatically. From a computer, paste the code here.").font(.footnote)
-                TextField("Connection code", text: $code, prompt: .hint("Connection code")).textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.asciiCapable).accessibilityIdentifier("ai-connection-code")
-                Button("Review connection") { Task { await openCode() } }.disabled(validCode == nil || !store.canConnectAI || checking)
-                if let message { Text(message).font(.footnote).foregroundStyle(Ink.warning) }
+            if store.canConnectAI {
+                Section {
+                    Button("Enter a Code", systemImage: "number") { sheet = .code }.accessibilityIdentifier("ai-enter-code")
+                } footer: { Text("Only if you’re connecting from a computer and can’t scan the square it shows.") }
             }
             if !connections.isEmpty {
-                Section(caps: "Connected access") {
-                    ForEach(connections) { connection in
-                        HStack {
-                            AssistantMark(provider: connection.provider); Text(connection.provider.name); Spacer()
-                            Button("Disconnect", role: .destructive) { Task {
-                                do { let _: AIEmptyResponse = try await store.aiClient.call("v3/connections/" + connection.id, method: "DELETE"); await refreshConnections() }
-                                catch { message = error.localizedDescription }
-                            } }.buttonStyle(.borderless)
-                        }
-                    }
+                Section(caps: "Try asking") {
+                    Text("“How much can I still spend on groceries this month?”")
+                    Text("“Add $12 for lunch today.”")
                 }
             }
             if !store.cloudState.events.isEmpty {
@@ -89,6 +62,11 @@ struct AIConnectionsView: View {
                     }
                 }
             }
+            if store.cloudState.enabled || !connections.isEmpty {
+                Section {
+                    Button("Stop Sharing with All AI", role: .destructive) { stopping = true }.accessibilityIdentifier("ai-stop-all")
+                } footer: { Text("\(AppName.text) keeps an online copy of your budget so your AI can reach it. Receipt photos and your profile photo stay on this phone.") }
+            }
         }.paperForm().navigationTitle("AI Connections").navigationBarTitleDisplayMode(.inline)
             .disabled(store.cloudBusy)
             .task { await refresh(); await openPending() }
@@ -97,32 +75,219 @@ struct AIConnectionsView: View {
                 await store.refreshScreen(.ledger)
             }
             .onChange(of: store.pendingAIAuthorization) { _, _ in Task { await openPending() } }
-            .confirmationDialog("Enable cloud connections?", isPresented: $enable, titleVisibility: .visible) {
-                Button("Enable and sync this account") { Task { await store.synchronizeCloud(enabling: true); await refreshConnections() } }.accessibilityIdentifier("ai-confirm-enable")
+            .confirmationDialog("Stop sharing with all AI?", isPresented: $stopping, titleVisibility: .visible) {
+                Button("Stop Sharing", role: .destructive) { Task { await store.disconnectAllAI(); await refreshConnections() } }.accessibilityIdentifier("ai-confirm-stop-all")
                 Button("Cancel", role: .cancel) {}
-            } message: { Text("Your ledger will be saved to your private \(AppName.text) cloud account. AI tools can read or update it only after you approve each connection.") }
-            .confirmationDialog("Resolve this sync conflict?", isPresented: Binding(get: { conflictChoice != nil }, set: { if !$0 { conflictChoice = nil } }), titleVisibility: .visible) {
-                Button("Use selected version") { if let choice = conflictChoice { conflictChoice = nil; Task { await store.resolveCloudConflict(usePhone: choice) } } }
-                Button("Cancel", role: .cancel) { conflictChoice = nil }
-            } message: { Text("The selected version will replace conflicting records. Recovery copies are kept in \(AppName.text)’s local files.") }
-            .sheet(item: $authorization) { item in NavigationStack { AIConnectionApproval(request: item) { Task { await refreshConnections() } } } }
+            } message: { Text("Claude and ChatGPT will no longer see or change your budget. Nothing on this phone is removed.") }
+            .confirmationDialog("Disconnect \(leaving?.provider.name ?? "")?", isPresented: Binding(get: { leaving != nil }, set: { if !$0 { leaving = nil } }), titleVisibility: .visible, presenting: leaving) { connection in
+                Button("Disconnect", role: .destructive) { Task { await disconnect(connection.provider) } }
+                Button("Cancel", role: .cancel) {}
+            } message: { Text("\($0.provider.name) will no longer see or change your budget. Anything it added stays.") }
+            .sheet(item: $sheet) { item in
+                NavigationStack {
+                    switch item {
+                    case .setup(let provider): AIConnectionSetup(provider: provider, review: open)
+                    case .code: AICodeEntry(review: open)
+                    case .approve(let request): AIConnectionApproval(request: request) { Task { await refreshConnections() } }
+                    }
+                }
+            }
+    }
+    @ViewBuilder private func providerRow(_ provider: AssistantProvider) -> some View {
+        let connection = connections.last { $0.provider == provider }
+        HStack(spacing: 12) {
+            AssistantMark(provider: provider, size: 30)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(provider.name).font(.headline)
+                Text(status(connection, provider)).font(.footnote).foregroundStyle(Ink.muted)
+            }
+            Spacer()
+            if let connection {
+                Button("Disconnect", role: .destructive) { leaving = connection }.buttonStyle(.borderless).accessibilityIdentifier("ai-disconnect-" + provider.rawValue)
+            } else {
+                Button("Connect") { sheet = .setup(provider) }.buttonStyle(.borderless).fontWeight(.semibold).disabled(!store.canConnectAI)
+                    .accessibilityLabel("Connect \(provider.name)").accessibilityIdentifier("ai-connect-" + provider.rawValue)
+            }
+        }.padding(.vertical, 4)
+    }
+    private func status(_ connection: AIConnection?, _ provider: AssistantProvider) -> String {
+        guard let connection else { return provider == .claude ? "Set up on this phone" : "Needs a computer, once" }
+        guard let expires = connection.expires else { return "Connected" }
+        return "Connected until \(expires.formatted(.dateTime.month(.abbreviated).day()))"
     }
     private func refresh() async {
         checking = true; defer { checking = false }
-        do { let health: AIServiceStatus = try await store.aiClient.call("health", authenticated: false); configured = health.configured }
-        catch { configured = false }
+        do { let health: AIServiceStatus = try await store.aiClient.call("health", authenticated: false); unavailable = !health.configured }
+        catch { unavailable = !(error is CancellationError) }
         if store.canConnectAI { await refreshConnections() }
     }
     private func refreshConnections() async {
-        do { let result: AIConnectionList = try await store.aiClient.call("v3/connections"); connections = result.connections }
-        catch { if store.cloudState.enabled { message = "Could not check connected access. Retry while online." } }
+        do { let result: AIConnectionList = try await store.aiClient.call("v3/connections"); connections = result.connections; message = nil }
+        catch { if store.cloudState.enabled { message = "Couldn’t check your connections. Pull down to try again." } }
     }
-    private func openPending() async { if let pending = store.pendingAIAuthorization { code = pending; store.pendingAIAuthorization = nil; await openCode() } }
-    private func openCode() async {
-        guard let validCode else { return }
-        checking = true; defer { checking = false }
-        do { authorization = try await store.aiClient.call("v3/authorize/" + validCode); message = nil }
-        catch { message = error.localizedDescription }
+    /// Someone who connected the same AI twice expects one Disconnect to end both.
+    private func disconnect(_ provider: AssistantProvider) async {
+        do {
+            for connection in connections where connection.provider == provider {
+                let _: AIEmptyResponse = try await store.aiClient.call("v3/connections/" + connection.id, method: "DELETE")
+            }
+            await refreshConnections()
+        } catch { await refreshConnections(); message = error.localizedDescription }
+    }
+    private func openPending() async {
+        guard let pending = store.pendingAIAuthorization else { return }
+        store.pendingAIAuthorization = nil
+        message = await open(pending)
+    }
+    /// Shows who is asking. Returns what went wrong, if anything did.
+    private func open(_ code: String) async -> String? {
+        do { sheet = .approve(try await store.aiClient.call("v3/authorize/" + code)); return nil }
+        catch { return error.localizedDescription }
+    }
+}
+
+/// Shown when this phone and the online copy can't be combined safely.
+private struct AIConflictChoice: View {
+    @Environment(LedgerStore.self) private var store
+    @State private var usePhone: Bool?
+    @State private var tried = false
+    var body: some View {
+        if let conflict = store.cloudConflict {
+            Section(caps: "Choose which budget to keep") {
+                Text("This phone and the online copy have different information. Pick the one to keep. A spare copy of each is saved on this phone first.")
+                choice("Keep This Phone’s", store.ledger, true)
+                if let online = conflict.ledger { choice("Keep the Online Copy", online, false) }
+                if tried, let warning = store.cloudMessage { Text(warning).font(.footnote).foregroundStyle(Ink.warning) }
+            }.confirmationDialog(usePhone == false ? "Replace what’s on this phone?" : "Replace the online copy?", isPresented: Binding(get: { usePhone != nil }, set: { if !$0 { usePhone = nil } }), titleVisibility: .visible, presenting: usePhone) { phone in
+                Button(phone ? "Keep This Phone’s" : "Keep the Online Copy") { Task { await store.resolveCloudConflict(usePhone: phone); tried = true } }.accessibilityIdentifier("ai-confirm-keep")
+                Button("Cancel", role: .cancel) {}
+            }
+        }
+    }
+    private func choice(_ title: String, _ ledger: Ledger, _ phone: Bool) -> some View {
+        Button { usePhone = phone } label: {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                Text("^[\(ledger.accounts.count) account](inflect: true), ^[\(ledger.expenses.count) purchase](inflect: true)").font(.footnote).foregroundStyle(Ink.muted)
+            }
+        }.accessibilityIdentifier(phone ? "ai-keep-phone" : "ai-keep-online")
+    }
+}
+
+private enum AISheet: Identifiable {
+    case setup(AssistantProvider), code, approve(AIAuthorizationRequest)
+    var id: String {
+        switch self {
+        case .setup(let provider): "setup-" + provider.rawValue
+        case .code: "code"
+        case .approve(let request): request.id
+        }
+    }
+}
+
+private struct AIStep<Content: View>: View {
+    var number: Int
+    var title: String
+    @ViewBuilder var content: Content
+    var body: some View {
+        HStack(alignment: .top, spacing: 14) {
+            Text(String(number)).font(.headline).frame(width: 32, height: 32).background(Ink.periodControl, in: Circle()).accessibilityLabel("Step \(number)")
+            VStack(alignment: .leading, spacing: 6) { Text(title).font(.headline).foregroundStyle(Ink.heading); content }.padding(.top, 4)
+        }.padding(.vertical, 6)
+    }
+}
+
+private struct AIConnectionSetup: View {
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.openURL) private var openURL
+    var provider: AssistantProvider
+    var review: (String) async -> String?
+    @State private var help = false
+    var body: some View {
+        PaperForm {
+            if provider == .claude { claude } else { chatgpt }
+            Section {
+                Text("Nothing is shared until you tap Allow. \(provider.name) never sees your bank login or card numbers, and it can’t move money.").font(.footnote)
+            }
+        }.paperForm().navigationTitle("Connect " + provider.name).navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
+    }
+    @ViewBuilder private var claude: some View {
+        Section {
+            AIStep(number: 1, title: "Open Claude") { Text("The form is filled in for you. Tap Add, then Connect.").foregroundStyle(Ink.muted) }
+            AIStep(number: 2, title: "Tap Open \(AppName.text)") { Text("It’s on the page Claude shows you. It brings you back here.").foregroundStyle(Ink.muted) }
+            AIStep(number: 3, title: "Tap Allow") { Text("Then go back to Claude, and you’re done.").foregroundStyle(Ink.muted) }
+            Button("Open Claude") { openURL(AIConnectionsClient.addToClaude) }.buttonStyle(PrimaryButton()).padding(.vertical, 6).listRowSeparator(.hidden).accessibilityIdentifier("ai-open-claude")
+        }
+        Section {
+            DisclosureGroup("Something not working?", isExpanded: $help) {
+                Text("If the form is empty, copy these into it.").font(.footnote)
+                AICopyRow(title: "Name", value: AppName.text)
+                AICopyRow(title: "Address", value: AIConnectionsClient.address)
+                Text("Free Claude accounts can add one connector like this. Remove the other one first.").font(.footnote)
+                Text("With a work or school Claude, the person who runs it has to add \(AppName.text).").font(.footnote)
+                ShareLink("Use a Computer Instead", item: AIConnectionsClient.setupPage(.claude))
+            }.accessibilityIdentifier("ai-setup-help")
+        }
+    }
+    @ViewBuilder private var chatgpt: some View {
+        Section {
+            AIStep(number: 1, title: "Send the steps to your computer") { Text("ChatGPT only lets you add \(AppName.text) on its website. Use AirDrop, or email it to yourself.").foregroundStyle(Ink.muted) }
+            ShareLink(item: AIConnectionsClient.setupPage(.chatgpt)) { Text("Send to My Computer") }.buttonStyle(PrimaryButton()).padding(.vertical, 6).listRowSeparator(.hidden).accessibilityIdentifier("ai-send-chatgpt")
+            AIStep(number: 2, title: "Follow the page on your computer") { Text("It has everything ready to copy. It ends with a square code.").foregroundStyle(Ink.muted) }
+            AIStep(number: 3, title: "Scan the square, then tap Allow") { Text("Use your iPhone’s Camera. Or type the code under the square:").foregroundStyle(Ink.muted) }
+            AICodeField(review: review)
+        } footer: { Text("Some ChatGPT plans and work accounts don’t allow this. If “Add custom MCP server” isn’t there, yours doesn’t.") }
+    }
+}
+
+private struct AICopyRow: View {
+    var title: String
+    var value: String
+    @State private var copied = false
+    var body: some View {
+        HStack {
+            VStack(alignment: .leading, spacing: 2) { Text(title).font(.caption).foregroundStyle(Ink.muted); Text(value).font(.footnote).textSelection(.enabled) }
+            Spacer()
+            Button(copied ? "Copied" : "Copy") { UIPasteboard.general.string = value; copied = true }.buttonStyle(.borderless).accessibilityLabel("Copy \(title.lowercased())")
+        }
+    }
+}
+
+private struct AICodeField: View {
+    var review: (String) async -> String?
+    var focusNow = false
+    @FocusState private var typing: Bool
+    @State private var text = ""
+    @State private var busy = false
+    @State private var problem: String?
+    var body: some View {
+        HStack {
+            TextField("Code", text: $text, prompt: .hint("ABCD-2345")).font(.title3.monospaced())
+                .textInputAutocapitalization(.characters).autocorrectionDisabled().keyboardType(.asciiCapable).submitLabel(.continue)
+                .focused($typing).onAppear { if focusNow { typing = true } }
+                .onSubmit { Task { await check() } }.accessibilityIdentifier("ai-connection-code")
+            // Beside the field, so the keyboard can't cover it.
+            Button(busy ? "Checking…" : "Continue") { Task { await check() } }.buttonStyle(.borderless).fontWeight(.semibold)
+                .disabled(busy || AIConnectionCode.read(text) == nil).accessibilityIdentifier("ai-review-code")
+        }.listRowSeparator(.hidden, edges: .bottom)
+        if let problem { Text(problem).font(.footnote).foregroundStyle(Ink.warning).accessibilityIdentifier("ai-code-problem") }
+    }
+    private func check() async {
+        guard !busy else { return }
+        guard let code = AIConnectionCode.read(text) else { problem = "The code has 8 letters and numbers, like ABCD-2345."; return }
+        busy = true; problem = await review(code); busy = false
+    }
+}
+
+private struct AICodeEntry: View {
+    @Environment(\.dismiss) private var dismiss
+    var review: (String) async -> String?
+    var body: some View {
+        PaperForm {
+            Section { AICodeField(review: review, focusNow: true) } footer: { Text("It’s the 8 letters and numbers under the square on your computer. It works for 10 minutes.") }
+        }.paperForm().navigationTitle("Enter a Code").navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
     }
 }
 
@@ -135,34 +300,66 @@ private struct AIConnectionApproval: View {
     @State private var busy = false
     @State private var approved = false
     @State private var error: String?
+    private var known: Bool { request.provider != .assistant }
+    private var name: String { known ? request.provider.name : request.clientName }
+    private var canChange: Bool { request.scopes.contains("ledger.write") }
     var body: some View {
         PaperForm {
-            Section {
-                Label { Text(request.clientName).font(.headline) } icon: { AssistantMark(provider: request.provider, size: 28) }
-                LabeledContent("Return address", value: request.redirectHost)
-                if let domain = request.clientDomain { LabeledContent("Published identity", value: domain) }
-                else { Text("The client name is self-reported. Approve only the connection you just started at the return address above.").font(.footnote) }
-                Text("Sharing as \(auth.email)").font(.footnote)
-                Text(request.scopes.contains("ledger.write") ? "Can read and immediately update supported purchases, groceries, recurring payments, budgets and Archive items. Changes show the connection’s source badge." : "Can read the account balances, budgets and purchases you ask about.")
-                Text("You make Settings changes in \(AppName.text). Your assistant can guide you through the steps. Bank access is limited to bank names and balances. You handle payments, sign-in, permissions, photos, reset and data deletion yourself.").font(.footnote)
-            }
             if approved {
-                Section { Text("Approved. Return to the original ChatGPT or Claude sign-in window to finish connecting."); Button("Done") { dismiss() } }
+                Section {
+                    VStack(spacing: 14) {
+                        Image(systemName: "checkmark.circle.fill").font(.system(size: 54)).foregroundStyle(Ink.accent).accessibilityHidden(true)
+                        Text("Allowed").font(.title2.bold()).foregroundStyle(Ink.heading)
+                        Text("Go back to the \(name) page to finish. It continues by itself.").multilineTextAlignment(.center)
+                    }.frame(maxWidth: .infinity).padding(.vertical, 18).listRowSeparator(.hidden)
+                    Button("Done") { dismiss() }.buttonStyle(PrimaryButton()).padding(.vertical, 6).listRowSeparator(.hidden)
+                }
+                Section(caps: "Then try asking") {
+                    Text("“How much can I still spend on groceries this month?”")
+                    if canChange { Text("“Add $12 for lunch today.”") }
+                }
+            } else if store.cloudConflict != nil {
+                AIConflictChoice()
             } else {
                 Section {
-                    Button(store.cloudState.enabled ? "Approve connection" : "Enable cloud and approve connection") { Task {
-                        busy = true; defer { busy = false }
-                        if !store.cloudState.enabled { await store.synchronizeCloud(enabling: true) }
-                        guard store.cloudState.enabled, store.cloudConflict == nil else { error = store.cloudMessage ?? "Resolve the cloud sync conflict first."; return }
-                        do { let _: AIEmptyResponse = try await store.aiClient.call("v3/authorize/" + request.id, method: "POST"); approved = true; finished() }
-                        catch { self.error = error.localizedDescription }
-                    } }
-                    if !store.cloudState.enabled { Text("This also saves this account’s ledger, including balances and notes, to your private \(AppName.text) cloud account. Receipt/photo files stay here.").font(.footnote) }
-                    if busy { ProgressView("Connecting…") }
-                    if let error { Text(error).foregroundStyle(Ink.warning) }
+                    VStack(spacing: 12) {
+                        AssistantMark(provider: request.provider, size: 54)
+                        Text("Let \(name) use your budget?").font(.title2.bold()).foregroundStyle(Ink.heading).multilineTextAlignment(.center)
+                    }.frame(maxWidth: .infinity).padding(.vertical, 10).listRowSeparator(.hidden)
+                    if !known {
+                        Label("We can’t confirm who made this app. It will return you to \(request.redirectHost). Allow it only if you just started this.", systemImage: "exclamationmark.triangle").font(.footnote).foregroundStyle(Ink.warning)
+                    }
+                    point("eye", "It can see", "Balances, purchases, budgets, groceries, bills and notes.")
+                    if canChange { point("pencil", "It can change", "Purchases, budgets, groceries and bills. Changes save right away and show who made them.") }
+                    point("lock", "It never gets", "Your bank login, card numbers or photos. It can’t move money.")
+                }
+                Section {
+                    Text((store.cloudState.enabled ? "" : "\(AppName.text) will keep an online copy of your budget so \(name) can reach it. ") + "Only allow this if you just started it. You can stop any time in AI Connections.").font(.footnote).listRowSeparator(.hidden)
+                    if let error { Text(error).foregroundStyle(Ink.warning).listRowSeparator(.hidden) }
+                    Button(busy ? "Allowing…" : "Allow") { Task { await allow() } }.buttonStyle(PrimaryButton()).padding(.vertical, 6).listRowSeparator(.hidden).accessibilityIdentifier("ai-allow")
+                    DisclosureGroup("Details") {
+                        LabeledContent("Your account", value: auth.email)
+                        LabeledContent("Returns to", value: request.redirectHost)
+                        if let domain = request.clientDomain { LabeledContent("Verified as", value: domain) }
+                    }.font(.footnote)
                 }
             }
-        }.paperForm().navigationTitle("Connect " + request.provider.name).navigationBarTitleDisplayMode(.inline)
-            .disabled(busy).toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() }.disabled(busy) } }
+        }.paperForm().navigationTitle("Connect " + name).navigationBarTitleDisplayMode(.inline)
+            .disabled(busy).interactiveDismissDisabled(busy)
+            .toolbar { if !approved { ToolbarItem(placement: .cancellationAction) { Button("Don’t Allow") { dismiss() }.disabled(busy) } } }
+    }
+    private func point(_ symbol: String, _ title: String, _ detail: String) -> some View {
+        Label {
+            VStack(alignment: .leading, spacing: 2) { Text(title).font(.headline).foregroundStyle(Ink.heading); Text(detail).font(.subheadline).foregroundStyle(Ink.muted) }
+        } icon: { Image(systemName: symbol).foregroundStyle(Ink.accent) }.padding(.vertical, 4)
+    }
+    private func allow() async {
+        busy = true; defer { busy = false }
+        error = nil
+        if !store.cloudState.enabled { await store.synchronizeCloud(enabling: true) }
+        guard store.cloudConflict == nil else { return } // The screen now asks which budget to keep.
+        guard store.cloudState.enabled else { error = store.cloudMessage ?? "Couldn’t save your online copy. Try again."; return }
+        do { let _: AIEmptyResponse = try await store.aiClient.call("v3/authorize/" + request.id, method: "POST"); approved = true; finished() }
+        catch { self.error = error.localizedDescription }
     }
 }

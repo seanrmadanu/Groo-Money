@@ -4,6 +4,7 @@ import { createFirebaseVerifier, AuthError } from './firebase-auth.mjs';
 import { encryptedLedgerStorage } from './assistant-storage.mjs';
 import { newCloudState, publishLedger, applyAssistantChange, assistantContext, findPurchases, readAppSection, wipeCloudBankRecords, LedgerFault } from './assistant-ledger.mjs';
 import { handleMcp } from './assistant-mcp.mjs';
+import { appName, consentPage, setupPage, pageHeaders, newShortCode, shortCodePattern } from './assistant-pages.mjs';
 
 const verifyFirebase = createFirebaseVerifier();
 const scopes = ['ledger.read', 'ledger.write'];
@@ -12,7 +13,6 @@ const json = (body, status = 200) => Response.json(body, { status, headers: { 'C
 const ticketPattern = /^[a-f0-9]{64}$/;
 const ownerPattern = /^[a-f0-9]{64}$/;
 const digest = value => createHash('sha256').update(value).digest('hex');
-const escape = value => String(value).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
 async function boundedRequest(request, limit) {
   if (!request.body) return request;
   if (Number(request.headers.get('content-length')) > limit) throw new LedgerFault('Request is too large.', 413);
@@ -46,7 +46,7 @@ export class AssistantLedgerVault {
         const data = await body(request), route = new URL(request.url).pathname;
         const result = () => ({ revision: state.revision, epoch: state.epoch, connected: state.connected, ledger: state.ledger, events: state.events });
         if (route === '/snapshot') return json(result());
-        if (route === '/connections') return json({ connections: state.connected ? Object.entries(state.connections ?? {}).filter(([, c]) => !c.revoked && c.expires > Date.now()).map(([id, c]) => ({ id, provider: c.provider })) : [] });
+        if (route === '/connections') return json({ connections: state.connected ? Object.entries(state.connections ?? {}).filter(([, c]) => !c.revoked && c.expires > Date.now()).map(([id, c]) => ({ id, provider: c.provider, expires: c.expires })) : [] });
         if (route === '/grant') {
           if (!state.connected || !ticketPattern.test(data.connectionID ?? '') || !['chatgpt', 'claude', 'assistant'].includes(data.provider)) return json({ error: 'Cloud connection is unavailable.' }, 403);
           state.connections ??= {}; state.connections[data.connectionID] ??= { provider: data.provider, expires: Date.now() + 30 * 86400000, revoked: false };
@@ -65,7 +65,7 @@ export class AssistantLedgerVault {
           await storage.save(state); return json(result());
         }
         const connection = state.connections?.[data.connectionID];
-        if (!state.connected || data.epoch !== state.epoch || !connection || connection.revoked || connection.provider !== data.source || connection.expires <= Date.now()) return json({ error: 'This connection was disconnected or expired. Reconnect in Tender.' }, 403);
+        if (!state.connected || data.epoch !== state.epoch || !connection || connection.revoked || connection.provider !== data.source || connection.expires <= Date.now()) return json({ error: 'This connection was disconnected or expired. Reconnect in Groo Money.' }, 403);
         if (route === '/context') return json(assistantContext(state, new Date(), data.query?.month));
         if (route === '/find') return json(findPurchases(state, data.query));
         if (route === '/app') return json(readAppSection(state, data.query));
@@ -86,8 +86,18 @@ export class AssistantAuthorization {
       if (route === '/limit') {
         const hour = Math.floor(Date.now() / 3600000), current = await this.ctx.storage.get('limit');
         const count = current?.hour === hour ? current.count : 0;
-        if (count >= 100) return json({ error: 'Try connecting later.' }, 429);
+        if (count >= (data.max ?? 100)) return json({ error: 'Try connecting later.' }, 429);
         await this.ctx.storage.put('limit', { hour, count: count + 1 }); await this.ctx.storage.setAlarm(Date.now() + 3600000); return json({ ok: true });
+      }
+      // A short code only points at a request. The app still shows who is asking.
+      if (route === '/name') {
+        const current = await this.ctx.storage.get('names');
+        if (current && current.expires > Date.now()) return json({ error: 'Code is in use.' }, 409);
+        await this.ctx.storage.put('names', data); await this.ctx.storage.setAlarm(data.expires); return json({ ok: true });
+      }
+      if (route === '/find') {
+        const current = await this.ctx.storage.get('names');
+        return current && current.expires > Date.now() ? json({ id: current.id }) : json({ error: 'That code isn’t right, or it has expired. Check it, or start again in the AI app.' }, 404);
       }
       if (route === '/create') {
         if (await this.ctx.storage.get('request')) return json({ error: 'Request already exists.' }, 409);
@@ -125,17 +135,6 @@ function providerFor(request) {
   if (host === 'claude.ai') return 'claude';
   return 'assistant';
 }
-function consentHTML(details, id, proof, handle, nonce) {
-  const native = 'tender://ai-connect?request=' + id;
-  return `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Connect Tender</title>
-  <style nonce="${nonce}">body{font:17px system-ui;background:#f5f3e9;color:#173f35;max-width:540px;margin:8vh auto;padding:24px}main{background:#fffdf5;border:1px solid #c9cdbc;border-radius:24px;padding:28px}a,button{display:inline-block;border:0;border-radius:12px;padding:14px;background:#173f35;color:white;font:inherit;text-decoration:none;cursor:pointer}code{display:block;overflow-wrap:anywhere;padding:14px;background:#f5f3e9;font-size:13px}p{line-height:1.5}small{color:#59685b}</style>
-  <main><h1>Connect Tender</h1><p><strong>${escape(details.clientName)}</strong> wants to ${details.scope.includes('ledger.write') ? 'read and update' : 'read'} your Tender ledger.</p>
-  <p>Access returns to <strong>${escape(details.redirectHost)}</strong>.</p>${details.clientDomain ? `<p>Published identity: ${escape(details.clientDomain)}</p>` : '<p><small>The client name is self-reported. Check the return address above.</small></p>'}
-  <p>Open Tender on your iPhone to review this connection and approve sharing. Changes save immediately and carry a source badge. You can edit or delete them in Tender.</p>
-  <a href="${native}">Open Tender</a><p>Connecting from a computer? Copy this connection code into Settings → AI Connections on your iPhone:</p><code>${id}</code>
-  <p id="status">Waiting for your approval in Tender…</p><button id="continue">Continue after approving</button><form action="/oauth/deny" method="post"><input type="hidden" name="handle" value="${escape(handle)}"><button>Cancel</button></form></main>
-  <script nonce="${nonce}">const args=${JSON.stringify({ id, proof, handle }).replace(/</g, '\\u003c')};let busy=false;async function poll(){if(busy)return;busy=true;try{const r=await fetch('/oauth/poll',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(args)});const d=await r.json();if(d.redirectTo){location.replace(d.redirectTo);return}if(!r.ok&&r.status!==202){document.getElementById('status').textContent=d.error||'Start this connection again.';clearInterval(timer)}}catch{document.getElementById('status').textContent='Connection interrupted. Press Continue to retry.'}finally{busy=false}}document.getElementById('continue').onclick=poll;const timer=setInterval(poll,2500);</script></html>`;
-}
 async function firebaseOwner(request, env) {
   const value = request.headers.get('Authorization') ?? '';
   if (!value.startsWith('Bearer ')) throw new AuthError();
@@ -146,7 +145,7 @@ function makeProvider(base) {
     apiRoute: '/mcp', apiHandler: { fetch: handleMcp }, authorizeEndpoint: '/authorize', tokenEndpoint: '/oauth/token', clientRegistrationEndpoint: '/oauth/register',
     accessTokenTTL: 900, refreshTokenTTL: 86400 * 30, clientRegistrationTTL: 86400 * 30,
     clientIdMetadataDocumentEnabled: true, scopesSupported: authorizationScopes, requiredScopes: scopes,
-    resourceMetadata: { resource: base + '/mcp', authorization_servers: [base], resource_name: 'Tender' },
+    resourceMetadata: { resource: base + '/mcp', authorization_servers: [base], resource_name: appName },
     defaultHandler: {
       async fetch(request, env) {
         const url = new URL(request.url), path = url.pathname;
@@ -156,12 +155,22 @@ function makeProvider(base) {
             if (!parsed.scope.includes('ledger.read') || parsed.scope.some(s => !authorizationScopes.includes(s))) return json({ error: 'Choose ledger.read and optionally ledger.write.' }, 400);
             const details = await env.OAUTH_PROVIDER.describeConsent(parsed), consent = await env.OAUTH_PROVIDER.beginConsent(parsed);
             const id = randomBytes(32).toString('hex'), proof = randomBytes(32).toString('hex'), nonce = randomBytes(24).toString('base64');
-            await ticketCall(env, id, 'create', { id, proofHash: digest(proof), consentHash: digest(consent.handle), details, provider: providerFor(parsed), scope: parsed.scope, expires: Date.now() + 600000 });
+            const provider = providerFor(parsed), expires = Date.now() + 600000;
+            await ticketCall(env, id, 'create', { id, proofHash: digest(proof), consentHash: digest(consent.handle), details, provider, scope: parsed.scope, expires });
+            let code;
+            for (let attempt = 0; !code && attempt < 4; attempt++) {
+              const wanted = newShortCode(randomBytes);
+              if ((await ticketCall(env, 'code-' + wanted, 'name', { id, expires })).ok) code = wanted;
+            }
+            if (!code) return json({ error: 'Try connecting again.' }, 503);
             const headers = consent.headers;
-            headers.set('Content-Type', 'text/html; charset=utf-8'); headers.set('Referrer-Policy', 'no-referrer'); headers.set('Cache-Control', 'no-store');
-            headers.set('Content-Security-Policy', `default-src 'none'; style-src 'nonce-${nonce}'; script-src 'nonce-${nonce}'; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'`);
-            return new Response(consentHTML(details, id, proof, consent.handle, nonce), { headers });
+            for (const [name, value] of Object.entries(pageHeaders(nonce))) headers.set(name, value);
+            return new Response(consentPage({ details, provider, id, code, proof, handle: consent.handle, nonce }), { headers });
           } catch (error) { return json({ error: error instanceof AuthorizationError ? error.description : 'Could not verify this connection request. Start again from your AI app.' }, 400); }
+        }
+        if (request.method === 'GET' && /^\/connect\/(claude|chatgpt)$/.test(path)) {
+          const nonce = randomBytes(24).toString('base64');
+          return new Response(setupPage(base, path.slice('/connect/'.length), nonce), { headers: pageHeaders(nonce) });
         }
         if (path === '/oauth/poll' && request.method === 'POST') {
           if (request.headers.get('Origin') !== base) return json({ error: 'Open the original sign-in page.' }, 403);
@@ -186,7 +195,7 @@ function makeProvider(base) {
         }
         if (path.startsWith('/v3/')) {
           let owner;
-          try { owner = await firebaseOwner(request, env); } catch (error) { return json({ error: error instanceof AuthError ? 'Sign in again to connect Tender.' : 'Account verification is unavailable.' }, error instanceof AuthError ? 401 : 503); }
+          try { owner = await firebaseOwner(request, env); } catch (error) { return json({ error: error instanceof AuthError ? 'Sign in again to connect Groo Money.' : 'Account verification is unavailable.' }, error instanceof AuthError ? 401 : 503); }
           if (path === '/v3/ledger' && request.method === 'GET') return ledgerCall(env, owner, 'snapshot');
           if (path === '/v3/ledger' && request.method === 'PUT') return ledgerCall(env, owner, 'publish', await body(request));
           if (path === '/v3/disconnect' && request.method === 'POST') return ledgerCall(env, owner, 'disconnect');
@@ -195,7 +204,10 @@ function makeProvider(base) {
           if (path === '/v3/connections' && request.method === 'GET') {
             const grants = await env.OAUTH_PROVIDER.listUserGrants(owner);
             const active = (await (await ledgerCall(env, owner, 'connections')).json()).connections;
-            return json({ connections: grants.items.filter(g => active.some(c => c.id === g.metadata?.connectionID)).map(g => ({ id: g.id, provider: g.metadata?.provider ?? 'assistant', scopes: g.scope })) });
+            return json({ connections: grants.items.flatMap(g => {
+              const known = active.find(c => c.id === g.metadata?.connectionID);
+              return known ? [{ id: g.id, provider: g.metadata?.provider ?? 'assistant', scopes: g.scope, expiresAt: new Date(known.expires).toISOString() }] : [];
+            }) });
           }
           if (path.startsWith('/v3/connections/') && request.method === 'DELETE') {
             const id = decodeURIComponent(path.slice('/v3/connections/'.length));
@@ -206,12 +218,19 @@ function makeProvider(base) {
             await env.OAUTH_PROVIDER.revokeGrant(id, owner); return json({ disconnected: true });
           }
           if (path.startsWith('/v3/authorize/')) {
-            const id = path.slice('/v3/authorize/'.length);
+            let id = path.slice('/v3/authorize/'.length);
+            if (shortCodePattern.test(id)) {
+              const limited = await ticketCall(env, 'code-tries-' + owner, 'limit', { max: 30 });
+              if (!limited.ok) return limited;
+              const found = await ticketCall(env, 'code-' + id, 'find');
+              if (!found.ok) return found;
+              id = (await found.json()).id;
+            }
             if (!ticketPattern.test(id)) return json({ error: 'Invalid connection code.' }, 400);
             if (request.method === 'GET') return ticketCall(env, id, 'describe');
             if (request.method === 'POST') {
               const snapshot = await (await ledgerCall(env, owner, 'snapshot')).json();
-              if (!snapshot.connected) return json({ error: 'Enable cloud connections in Tender first.' }, 409);
+              if (!snapshot.connected) return json({ error: 'Turn on sharing in Groo Money first.' }, 409);
               const info = await ticketCall(env, id, 'describe');
               if (!info.ok) return info;
               const details = await info.json();
@@ -235,7 +254,7 @@ export default {
     if (path === '/health') return json({ service: 'Tender AI Connections', configured, version: 1 });
     if (!configured) return json({ error: 'AI Connections setup is not complete yet.' }, 503);
     const base = env.TENDER_AI_PUBLIC_URL;
-    if (new URL(request.url).origin !== base) return json({ error: 'Use the configured Tender connection address.' }, 400);
+    if (new URL(request.url).origin !== base) return json({ error: 'Use the configured Groo Money connection address.' }, 400);
     if (['/authorize', '/oauth/register', '/oauth/token'].includes(path)) {
       const ip = request.headers.get('CF-Connecting-IP') ?? 'unavailable';
       const limited = await ticketCall(env, 'rate-' + digest(ip), 'limit');
@@ -247,7 +266,7 @@ export default {
       return await providers.get(base).fetch(request, env, ctx);
     } catch (error) {
       if (env.AI_TEST_DIAGNOSTICS === 'synthetic-only' && !(error instanceof LedgerFault)) throw error;
-      return json({ error: error instanceof LedgerFault ? error.message : 'Tender connection is temporarily unavailable. Try again.' }, error instanceof LedgerFault ? error.status : 503);
+      return json({ error: error instanceof LedgerFault ? error.message : 'Groo Money connection is temporarily unavailable. Try again.' }, error instanceof LedgerFault ? error.status : 503);
     }
   },
 };

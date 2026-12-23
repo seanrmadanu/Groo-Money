@@ -114,6 +114,22 @@ final class ServiceContractTests: XCTestCase {
         XCTAssertThrowsError(try decode(#"{"environment":"production","accounts":[],"items":[],"errors":[]}"#) as BankSyncResponse)
     }
 
+    func testConnectionCodesAcceptWhatPeopleTypePasteOrScan() {
+        let full = String(repeating: "ab", count: 32)
+        XCTAssertEqual(AIConnectionCode.read("abcd-2345"), "ABCD2345")
+        XCTAssertEqual(AIConnectionCode.read(" ABCD 2345 \n"), "ABCD2345")
+        XCTAssertEqual(AIConnectionCode.read(full.uppercased()), full)
+        XCTAssertEqual(AIConnectionCode.read("tender://ai-connect?request=" + full), full)
+        for bad in ["", "ABCD234", "ABCD-23456", "ABCD-234O", "ABCD-2341", "../health", "tender://ai-connect?request=short"] { XCTAssertNil(AIConnectionCode.read(bad), bad) }
+    }
+    func testAddToClaudeLinkFillsInTheForm() {
+        let link = AIConnectionsClient.addToClaude.absoluteString
+        XCTAssertTrue(link.hasPrefix("https://claude.ai/customize/connectors?modal=add-custom-connector&connectorName="))
+        XCTAssertTrue(link.hasSuffix("&connectorUrl=https%3A%2F%2Ftender%2Dai%2Dconnections%2Etender%2Dbank%2Dbridge%2Eworkers%2Edev%2Fmcp"), link)
+        let values = URLComponents(string: link)?.queryItems
+        XCTAssertEqual(values?.first { $0.name == "connectorUrl" }?.value, AIConnectionsClient.address)
+        XCTAssertEqual(values?.first { $0.name == "connectorName" }?.value, AppName.text)
+    }
     func testAIConnectionAndAuthorizationContracts() throws {
         let list: AIConnectionList = try decode(#"{"connections":[{"id":"connection-1","provider":"chatgpt","scopes":["ledger:read","ledger:write"]}]}"#)
         XCTAssertEqual(list.connections.first?.provider, .chatgpt)

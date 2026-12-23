@@ -42,6 +42,12 @@ test('OAuth + native approval + MCP save isolate users, enforce scopes, preserve
     const page = await call('/authorize?' + query), html = await page.text();
     assert.equal(html.includes('<script>test</script>'), false);
     const input = JSON.parse(/const args=(.*?);let busy/.exec(html)[1]);
+    assert.equal(/Tender/.test(html), false, 'People see the app’s own name');
+    const short = /class="code">([A-Z2-9]{4})-([A-Z2-9]{4})</.exec(html), shortCode = short[1] + short[2];
+    const byCode = await (await call('/v3/authorize/' + shortCode, { uid: 'alice' })).json();
+    assert.equal(byCode.id, input.id, 'A short code finds the same request');
+    await call('/v3/authorize/' + shortCode, { status: 401 });
+    await call('/v3/authorize/' + (shortCode.startsWith('A') ? 'B' : 'A') + shortCode.slice(1), { uid: 'alice', status: 404 });
     const cookie = page.headers.getSetCookie().map(c => c.split(';')[0]).join('; ');
     await call('/v3/authorize/' + input.id, { uid: 'bob', method: 'POST', status: 409 });
     await call('/v3/authorize/' + input.id, { uid: 'alice', method: 'POST' });
@@ -67,6 +73,12 @@ test('OAuth + native approval + MCP save isolate users, enforce scopes, preserve
     const snapshot = await (await call('/v3/ledger', { uid: 'alice', method: 'PUT', body: { expectedRevision: 0, timeZone: fixture.timeZone, ledger: fixture.ledger } })).json();
     assert.equal(snapshot.revision, 1);
     assert.equal((await (await call('/v3/ledger', { uid: 'bob', headers: { 'X-Tender-Verified-Owner': 'alice' } })).json()).ledger, null);
+    for (const provider of ['claude', 'chatgpt']) {
+      const page = await call('/connect/' + provider), html = await page.text();
+      assert.match(html, provider === 'claude' ? /claude\.ai\/customize\/connectors\?modal=add-custom-connector&#38;connectorName=Groo%20Money&#38;connectorUrl=https%3A%2F%2Ftender-ai\.example%2Fmcp/ : /https:\/\/chatgpt\.com\/plugins/);
+      assert.match(page.headers.get('Content-Security-Policy'), /default-src 'none'/);
+    }
+    await call('/connect/other', { status: 401 });
     const token = await connect();
     const list = await mcp(token, 'list'); assert.ok(list.tools.some(t => t.name === 'tender_app_data')); assert.ok(list.tools.some(t => t.name === 'tender_archive_item'));
     assert.equal(list.tools.some(t => t.name === 'tender_save_settings'), false);
@@ -105,6 +117,7 @@ test('OAuth + native approval + MCP save isolate users, enforce scopes, preserve
     const forged = await mcp(token, 'tender_record_purchase', { ...request, provider: 'claude' }); assert.equal(forged.isError, true);
     const grants = (await (await call('/v3/connections', { uid: 'alice' })).json()).connections;
     assert.equal(grants.length, 1);
+    assert.ok(Date.parse(grants[0].expiresAt) > Date.now() + 29 * 86400000);
     await call('/v3/connections/' + encodeURIComponent(grants[0].id), { uid: 'bob', method: 'DELETE', status: 404 });
     await call('/v3/connections/' + encodeURIComponent(grants[0].id), { uid: 'alice', method: 'DELETE' });
     assert.equal((await mcp(token, 'tender_context', {}, 401)).error, 'invalid_token');
@@ -117,6 +130,9 @@ test('OAuth + native approval + MCP save isolate users, enforce scopes, preserve
     assert.equal((await mcp(readOnly, 'tender_record_purchase', request)).isError, true);
     assert.equal((await mcp(readOnly, 'tender_save_settings', { requestID: crypto.randomUUID(), issuedAt: request.issuedAt, expectedRevision: 1, profileName: 'Forbidden' })).isError, true);
     assert.equal((await mcp(readOnly, 'tender_app_data', { section: 'settings' })).structuredContent.profile.name, 'Taylor');
+    let refused = 0;
+    for (let i = 0; i < 31 && !refused; i++) if ((await mf.dispatchFetch(base + '/v3/authorize/ZZZZZZZ' + 'ABCDEFGHJK'[i % 10], { headers: { Authorization: 'Bearer ' + jwt('carol') } })).status === 429) refused = i;
+    assert.equal(refused, 30, 'Guessing codes is limited for each account');
     await call('/v3/disconnect', { uid: 'alice', method: 'POST' });
     assert.equal((await mcp(readOnly, 'tender_context')).isError, true);
   } finally { await mf.dispose(); }

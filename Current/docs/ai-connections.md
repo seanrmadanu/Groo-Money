@@ -8,12 +8,34 @@ AI-requested changes save immediately. There is no special Undo flow: purchases 
 
 ## Connect an account
 
-1. Sign in to Tender, then open Settings → AI Connections.
-2. Choose Enable cloud connections and review the sharing explanation. This uploads the signed-in account’s ledger to its private Tender cloud storage. Adding the settings screen alone does not upload anything.
-3. Add the address below as a custom MCP server in ChatGPT’s web Plugins settings, or as a custom connector in Claude’s Connectors settings. Availability depends on the AI account/workspace.
-4. Start authorization in the AI product. Its Tender approval page can open the iPhone app. On a computer, copy its connection code into Tender → AI Connections → Review connection.
-5. Check the client domain, return destination, signed-in Tender account and requested read/write access. Approve in Tender, then return to the original browser window to finish. ChatGPT and Claude require separate approvals.
-6. Enable that connection in the conversation and ask for a supported change. The connection does not monitor unrelated conversations. Host tool-approval prompts may still apply.
+Everything starts in Settings → AI Connections. There is no separate step to turn on sharing: Allow does it, after saying that an online copy of the budget will be kept.
+
+**Claude, on the iPhone**
+
+1. Tap Connect beside Claude, then Open Claude. The link opens Claude's "Add custom connector" page with the name and address already filled in.
+2. In Claude, tap Add, then Connect.
+3. Claude shows our sign-in page. Tap Open Groo Money, check what is shared, and tap Allow. Go back to Claude; its page finishes by itself.
+
+**ChatGPT, once on a computer**
+
+ChatGPT adds outside apps only on its website, and has no link that fills in the details. Tap Connect beside ChatGPT to get the setup page address. That page lists the ChatGPT steps with copy buttons. At the end, scan the square with the iPhone Camera, or type the 8-character code under Settings → AI Connections → Enter a Code.
+
+Steps inside Claude and ChatGPT (their sign-in, Add or Create, Connect, and turning the connection on in a chat) can't be removed by this app. Being listed in their directories would remove the steps that add the address. Which plans can add a connection is decided by each product.
+
+A connection ends 30 days after it is made; the screen shows the date. Connecting again uses the same steps.
+
+### Setup pages and short codes
+
+- `GET /connect/claude` and `GET /connect/chatgpt` are public instruction pages with no account information.
+- The computer page shows a QR code of the `tender://ai-connect` link and a short code made from letters and numbers that are hard to mix up. A code works for the same 10 minutes as its request.
+- `GET /v3/authorize/<short code>` needs a signed-in phone and is limited to 30 tries an hour for each account. Knowing a code isn't enough to connect: the signed-in person still has to tap Allow, and the AI's browser has to be the one that started.
+- Deploy the Worker before shipping an app build that uses these. Older app builds keep working with the newer Worker through the link and QR code.
+
+### A new phone, or after reinstalling
+
+The AI stays connected on the server while the new phone isn't sharing yet. The screen says so and offers Share from This Phone. If the phone and the online copy can't be combined, the person picks which budget to keep, and a spare copy of each is saved first. The same choice appears inside the Allow screen.
+
+To try all of this with made-up people, see [test-accounts.md](test-accounts.md).
 
 Server address: `https://tender-ai-connections.tender-bank-bridge.workers.dev/mcp`
 
