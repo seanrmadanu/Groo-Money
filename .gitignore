@@ -30,3 +30,6 @@ Current/backend/secrets*.json
 
 # Separate collaborator copy retained locally; Current is the active project
 /Merged/
+
+# Agent eval output
+/Current/backend/evals/results/
