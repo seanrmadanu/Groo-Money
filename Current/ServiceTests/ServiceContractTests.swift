@@ -114,6 +114,20 @@ final class ServiceContractTests: XCTestCase {
         XCTAssertThrowsError(try decode(#"{"environment":"production","accounts":[],"items":[],"errors":[]}"#) as BankSyncResponse)
     }
 
+    func testComputerCodeIsShownInTwoParts() throws {
+        let code: AIComputerCode = try decode(#"{"code":"ABC234","expiresAt":"2026-12-22T20:00:00.123Z"}"#)
+        XCTAssertEqual(code.shown, "ABC-234"); XCTAssertNotNil(code.expires)
+        let waiting: AICodeStatus = try decode(#"{"status":"waiting","requestID":null}"#)
+        XCTAssertEqual(waiting.status, "waiting"); XCTAssertNil(waiting.requestID)
+    }
+    func testAddToClaudeLinkFillsInTheForm() {
+        let link = AIConnectionsClient.addToClaude.absoluteString
+        XCTAssertTrue(link.hasPrefix("https://claude.ai/customize/connectors?modal=add-custom-connector&connectorName="))
+        XCTAssertTrue(link.hasSuffix("&connectorUrl=https%3A%2F%2Ftender%2Dai%2Dconnections%2Etender%2Dbank%2Dbridge%2Eworkers%2Edev%2Fmcp"), link)
+        let values = URLComponents(string: link)?.queryItems
+        XCTAssertEqual(values?.first { $0.name == "connectorUrl" }?.value, AIConnectionsClient.address)
+        XCTAssertEqual(values?.first { $0.name == "connectorName" }?.value, AppName.text)
+    }
     func testAIConnectionAndAuthorizationContracts() throws {
         let list: AIConnectionList = try decode(#"{"connections":[{"id":"connection-1","provider":"chatgpt","scopes":["ledger:read","ledger:write"]}]}"#)
         XCTAssertEqual(list.connections.first?.provider, .chatgpt)

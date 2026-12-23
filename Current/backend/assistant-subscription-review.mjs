@@ -178,19 +178,19 @@ export function subscriptionReviewData(ledger, query, context) {
 
 function availableSuggestion(ledger, suggestionID, context) {
   const found = suggestions(ledger, context).find(candidate => !candidate.ignored && reference('suggestion', candidate.key) === suggestionID);
-  return found ?? context.fail('Choose an available suggestion from Tender.', 409);
+  return found ?? context.fail('Choose an available suggestion from Groo Money.', 409);
 }
 
 function availableNotice(ledger, noticeID, fail) {
   const found = savedNotices(ledger).filter(notice => reference('notice', notice.id) === noticeID);
-  if (found.length !== 1 || found[0].reviewed) fail('Choose an available notice from Tender.', 409);
+  if (found.length !== 1 || found[0].reviewed) fail('Choose an available notice from Groo Money.', 409);
   return found[0];
 }
 
 function uncategorized(ledger, fail) {
   const existing = ledger.categories.find(category => category.name.toLowerCase() === 'uncategorized');
   if (existing) return existing.id;
-  if (ledger.categories.length >= 100) fail('Choose an existing envelope. Tender has reached its envelope limit.', 409);
+  if (ledger.categories.length >= 100) fail('Choose an existing envelope. Groo Money has reached its envelope limit.', 409);
   const id = randomUUID().toUpperCase();
   ledger.categories.push({ id, name: 'Uncategorized', limit: 0, symbol: 'tag' });
   return id;
@@ -202,13 +202,13 @@ function reviewSuggestion(ledger, args, context) {
   const ignored = rows(ledger.ignoredSubscriptionIDs);
   if (action === 'ignore') {
     const found = availableSuggestion(ledger, suggestionID, context);
-    if (ignored.length >= 1000) fail('Tender has reached its ignored suggestion limit.', 409);
+    if (ignored.length >= 1000) fail('Groo Money has reached its ignored suggestion limit.', 409);
     ledger.ignoredSubscriptionIDs = [...ignored, found.key];
     return { entity: { id: suggestionID }, label: 'Subscription suggestion ignored' };
   }
   if (action !== 'revisit') fail('Choose whether to ignore or revisit a suggestion.');
   const key = typeof suggestionID === 'string' && ignored.find(id => typeof id === 'string' && reference('suggestion', id.normalize('NFC')) === suggestionID);
-  if (suggestionID !== undefined && !key) fail('Choose an ignored suggestion from Tender.', 409);
+  if (suggestionID !== undefined && !key) fail('Choose an ignored suggestion from Groo Money.', 409);
   ledger.ignoredSubscriptionIDs = key ? ignored.filter(id => id !== key) : [];
   return { entity: key ? { id: suggestionID } : undefined, label: 'Ignored subscription suggestions reopened' };
 }
@@ -244,7 +244,7 @@ export function applySubscriptionReview(ledger, kind, args, context) {
     entity.remind = false;
     entity.source = 'Cancellation confirmed from email';
     entity.assistantLastEdit = origin;
-    label = 'Subscription cancellation recorded in Tender';
+    label = 'Subscription cancellation recorded in Groo Money';
   } else if (kind === 'confirm_subscription_notice') {
     if (notice.kind === 'cancellation') fail('Use cancellation confirmation for this notice.');
     if (args.dateConfirmed !== true || !normalizedDate(args.nextDue)) fail('Explicitly confirm the reviewed trial end or renewal date.');

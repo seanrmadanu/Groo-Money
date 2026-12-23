@@ -12,6 +12,9 @@ struct BankConfiguration: Codable, Sendable {
         return "com.sean.tender.bank"
     }
     static let accountServer = "https://tender-bank-bridge.tender-bank-bridge.workers.dev"
+    /// Only made-up banks. Friends' test logins use this, never the live bank server.
+    static let testBankServer = "https://groo-money-test-bank.tender-bank-bridge.workers.dev"
+    static func accountServer(for email: String) -> String { TestLogin.matches(email) ? testBankServer : accountServer }
     var server: String
     var token: String
     static func load() -> BankConfiguration? {

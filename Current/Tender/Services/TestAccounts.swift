@@ -25,6 +25,8 @@ enum TestAccounts {
     private static var offline: Bool { has("--test-accounts-offline") }
     /// Stands for a login the service no longer accepts, until the person signs in again.
     private(set) static var expired = has("--test-accounts-expired")
+    /// backend/local-ai-server.mjs on this Mac, for trying a whole AI connection.
+    static var localAIServer: String? { has("--test-accounts-local-ai") ? "https://localhost:8799" : nil }
     private static var file: URL { root.appending(path: "service.json") }
     private static var service: Service = {
         if has("--test-accounts-reset") { try? FileManager.default.removeItem(at: root) }
@@ -92,6 +94,7 @@ enum TestAccounts {
         if path == "health" { return try answer(Data(#"{"configured":true}"#.utf8)) }
         guard let member = member(for: token ?? "") else { throw CloudServiceError(status: 401, message: "Sign in again.") }
         var cloud = service.clouds[member.id] ?? CloudLedgerSnapshot(revision: 0, epoch: 0, connected: false, ledger: nil, events: [])
+        if path.hasPrefix("v3/authorize/") { return try answer(JSONEncoder.tender.encode(AIConnectionsFixture.request(String(path.dropFirst("v3/authorize/".count))))) }
         switch (path, method) {
         case ("v3/connections", _): return try answer(Data(#"{"connections":[]}"#.utf8))
         case ("v3/ledger", "GET"): return try answer(JSONEncoder.tender.encode(cloud))
