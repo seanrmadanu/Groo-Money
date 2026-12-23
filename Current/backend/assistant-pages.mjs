@@ -33,11 +33,12 @@ h1{font-size:26px;line-height:1.2;margin:0 0 10px}h2{font-size:19px;margin:28px 
 ol{list-style:none;counter-reset:step;margin:18px 0;padding:0}li{counter-increment:step;position:relative;padding:0 0 20px 44px}li:before{content:counter(step);position:absolute;left:0;top:-2px;width:30px;height:30px;border-radius:50%;background:var(--quiet);font-weight:600;text-align:center;line-height:30px}
 .row{display:flex;gap:10px;align-items:center;background:var(--quiet);border-radius:14px;padding:10px 10px 10px 14px;margin:8px 0 0}.row span{flex:1;min-width:0;overflow-wrap:anywhere;font-size:15px}.copy{width:auto;background:var(--card);color:var(--ink);padding:9px 14px;font-size:15px;border-radius:12px}
 .picture{display:block;width:100%;height:auto;margin:10px 0 0;font-family:-apple-system,system-ui,sans-serif}
+label{display:block;margin:0 0 12px;font-size:15px}input:not([type=hidden]){display:block;width:100%;margin-top:4px;padding:12px;border:1px solid var(--rule);border-radius:12px;background:var(--paper);color:var(--ink);font:inherit}h1+h2{margin-top:18px}a{color:var(--action)}
 .phone{display:none}@media(pointer:coarse){.phone{display:block}.computer{display:none}}`;
-const shell = (title, nonce, content) => `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escape(title)}</title><style nonce="${nonce}">${style}</style><main>${content}</main></html>`;
+export const shell = (title, nonce, content) => `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escape(title)}</title><style nonce="${nonce}">${style}</style><main>${content}</main></html>`;
 
 /** The page Claude or ChatGPT opens. The person says yes in the app, never here. */
-export function consentPage({ details, provider, id, code, proof, handle, nonce }) {
+export function consentPage({ details, provider, id, code, proof, handle, nonce, review = false }) {
   const native = 'tender://ai-connect?request=' + id, shown = code.slice(0, 4) + '-' + code.slice(4);
   const known = provider !== 'assistant', name = known ? { chatgpt: 'ChatGPT', claude: 'Claude' }[provider] : details.clientName;
   const args = JSON.stringify({ id, proof, handle }).replace(/</g, '\\u003c');
@@ -53,10 +54,11 @@ export function consentPage({ details, provider, id, code, proof, handle, nonce 
   <p class="status" id="status" role="status">Waiting for you to tap Allow in ${appName}…</p>
   <button class="quiet" id="continue">I tapped Allow and nothing happened</button>
   <form action="/oauth/deny" method="post"><input type="hidden" name="handle" value="${escape(handle)}"><button class="quiet">Cancel</button></form>
+  ${review ? `<details><summary>App reviewer? Sign in here</summary><p class="muted">Only for the reviewer account that came with our submission. Everyone else uses the iPhone app.</p><form id="review"><label>Email<input name="email" type="email" autocomplete="off" required></label><label>Password<input name="password" type="password" autocomplete="off" required></label><button class="main">Allow as reviewer</button></form></details>` : ''}
   <details><summary>Details</summary><p class="muted">Asking to ${details.scope.includes('ledger.write') ? 'see and update' : 'see'} your budget. Returns to ${escape(details.redirectHost)}.${details.clientDomain ? ` Verified as ${escape(details.clientDomain)}.` : ''} This page works for 10 minutes.</p></details>
   <script nonce="${nonce}">const args=${args};let busy=false;const say=text=>document.getElementById('status').textContent=text;
   async function poll(asked){if(busy)return;busy=true;try{const r=await fetch('/oauth/poll',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(args)});const d=await r.json();if(d.redirectTo){say('Allowed. Finishing…');clearInterval(timer);location.replace(d.redirectTo);return}if(!r.ok){say(d.error||'Please start again from the AI app.');clearInterval(timer)}else if(asked===true)say('Not allowed yet. Open ${appName} and tap Allow.')}catch{say('No connection. Trying again…')}finally{busy=false}}
-  document.getElementById('continue').onclick=()=>poll(true);document.addEventListener('visibilitychange',()=>{if(!document.hidden)poll()});const timer=setInterval(poll,2500);</script>`);
+  document.getElementById('continue').onclick=()=>poll(true);document.addEventListener('visibilitychange',()=>{if(!document.hidden)poll()});const timer=setInterval(poll,2500);${review ? `document.getElementById('review').onsubmit=async event=>{event.preventDefault();const form=new FormData(event.target);say('Checking…');try{const r=await fetch('/oauth/review',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...args,email:form.get('email'),password:form.get('password')})});const d=await r.json();if(!r.ok){say(d.error||'Try again.');return}poll()}catch{say('No connection. Try again.')}}` : ''}</script>`);
 }
 
 export const claudeLink = base => 'https://claude.ai/customize/connectors?' + new URLSearchParams({ modal: 'add-custom-connector', connectorName: appName, connectorUrl: base + '/mcp' }).toString().replace(/\+/g, '%20');

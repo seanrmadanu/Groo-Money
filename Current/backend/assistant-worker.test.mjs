@@ -5,7 +5,7 @@ import path from 'node:path';
 import { randomBytes, createHash } from 'node:crypto';
 import { build } from 'esbuild';
 import { Miniflare, convertV4MiniflareOptions, Response as WorkerResponse, Log, LogLevel } from 'miniflare';
-import { authEnv, jwt, authReply } from './test-auth-helper.mjs';
+import { authEnv, jwt, owner, authReply } from './test-auth-helper.mjs';
 
 test('OAuth + native approval + MCP save isolate users, enforce scopes, preserve attribution, and revoke immediately', async () => {
   const bundled = await build({ entryPoints: [path.resolve(import.meta.dirname, 'assistant-worker.mjs')], bundle: true, write: false, format: 'esm', platform: 'browser', target: 'es2022', conditions: ['workerd', 'worker', 'browser'], external: ['node:*', 'cloudflare:*'], logLevel: 'silent' });
@@ -13,13 +13,14 @@ test('OAuth + native approval + MCP save isolate users, enforce scopes, preserve
   const mf = new Miniflare(convertV4MiniflareOptions({
     name: 'tender-ai-test', modules: [{ type: 'ESModule', path: path.resolve(import.meta.dirname, 'assistant-test-bundle.mjs'), contents: bundled.outputFiles[0].text }],
     compatibilityDate: '2026-10-01', compatibilityFlags: ['nodejs_compat', 'global_fetch_strictly_public'], cf: false, telemetry: { enabled: false }, log: new Log(LogLevel.ERROR),
-    bindings: { ...authEnv, TENDER_AI_PUBLIC_URL: base, AI_ENCRYPTION_KEY: randomBytes(32).toString('base64'), AI_TEST_DIAGNOSTICS: 'synthetic-only' }, kvNamespaces: ['OAUTH_KV'],
+    bindings: { ...authEnv, TENDER_AI_PUBLIC_URL: base, AI_ENCRYPTION_KEY: randomBytes(32).toString('base64'), AI_TEST_DIAGNOSTICS: 'synthetic-only', REVIEW_OWNERS: owner('reviewer') }, kvNamespaces: ['OAUTH_KV'],
     durableObjects: { AI_LEDGER: { className: 'AssistantLedgerVault', useSQLite: true }, AI_AUTH: { className: 'AssistantAuthorization', useSQLite: true } },
     outboundService: async request => {
       if (new URL(request.url).hostname === 'chatgpt.com') return new WorkerResponse(JSON.stringify({ client_id: request.url, client_name: 'ChatGPT <script>test</script>', redirect_uris: ['https://chatgpt.com/tender-test-callback'], token_endpoint_auth_method: 'none', grant_types: ['authorization_code', 'refresh_token'], response_types: ['code'] }), { headers: { 'Content-Type': 'application/json' } });
       let reply = authReply(request);
       if (new URL(request.url).hostname === 'identitytoolkit.googleapis.com') {
         const input = await request.clone().json();
+        if (request.url.includes('signInWithPassword')) return input.password === 'right' ? new WorkerResponse(JSON.stringify({ idToken: jwt(input.email.split('@')[0]) })) : new WorkerResponse('{}', { status: 400 });
         const uid = JSON.parse(Buffer.from(input.idToken.split('.')[1], 'base64url')).sub;
         reply = authReply(request, { localId: uid });
       }
@@ -136,6 +137,17 @@ test('OAuth + native approval + MCP save isolate users, enforce scopes, preserve
     await call('/v3/connections/' + unlisted[0].id, { uid: 'bob', method: 'DELETE', status: 404 });
     await call('/v3/connections/' + unlisted[0].id, { uid: 'alice', method: 'DELETE' });
     assert.deepEqual((await (await call('/v3/connections', { uid: 'alice' })).json()).connections, []);
+    // A reviewer without an iPhone can say yes on the page. Nobody else can.
+    await call('/v3/ledger', { uid: 'reviewer', method: 'PUT', body: { expectedRevision: 0, timeZone: fixture.timeZone, ledger: fixture.ledger } });
+    const reviewPage = await call('/authorize?' + new URLSearchParams({ client_id: 'https://chatgpt.com/oauth/client.json', redirect_uri: 'https://chatgpt.com/tender-test-callback', response_type: 'code', scope: 'ledger.read', resource: base + '/mcp', state: 'review', code_challenge: createHash('sha256').update('v'.repeat(43)).digest('base64url'), code_challenge_method: 'S256' }));
+    const reviewInput = JSON.parse(/const args=(.*?);let busy/.exec(await reviewPage.text())[1]);
+    const reviewHeaders = { Origin: base, Cookie: reviewPage.headers.getSetCookie().map(c => c.split(';')[0]).join('; ') };
+    const signIn = (changes, status, headers = reviewHeaders) => call('/oauth/review', { method: 'POST', headers, status, body: { ...reviewInput, email: 'reviewer@x.example', password: 'right', ...changes } });
+    await signIn({ password: 'wrong' }, 403); await signIn({ email: 'alice@x.example' }, 403); await signIn({ proof: 'other' }, 403); await signIn({}, 403, { ...reviewHeaders, Origin: 'https://evil.example' });
+    await call('/oauth/poll', { method: 'POST', body: reviewInput, headers: reviewHeaders, status: 202 });
+    await signIn({}, 200);
+    assert.ok((await (await call('/oauth/poll', { method: 'POST', body: reviewInput, headers: reviewHeaders })).json()).redirectTo);
+    await call('/privacy', { status: 404 });
     const impostor = await (await call('/oauth/register', { method: 'POST', body: { client_name: 'ChatGPT', redirect_uris: ['https://chatgpt.com/tender-test-callback'], token_endpoint_auth_method: 'none', grant_types: ['authorization_code', 'refresh_token'], response_types: ['code'] }, status: 201 })).json();
     const genericToken = await connect('ledger.read ledger.write', impostor);
     const genericContext = (await mcp(genericToken, 'tender_context')).structuredContent;

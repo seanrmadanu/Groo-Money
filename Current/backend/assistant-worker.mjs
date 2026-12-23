@@ -4,6 +4,7 @@ import { createFirebaseVerifier, AuthError } from './firebase-auth.mjs';
 import { encryptedLedgerStorage } from './assistant-storage.mjs';
 import { newCloudState, publishLedger, applyAssistantChange, assistantContext, findPurchases, readAppSection, wipeCloudBankRecords, LedgerFault } from './assistant-ledger.mjs';
 import { handleMcp } from './assistant-mcp.mjs';
+import { publicPage } from './assistant-public-pages.mjs';
 import { appName, consentPage, setupPage, pageHeaders, newShortCode, shortCodePattern } from './assistant-pages.mjs';
 
 const verifyFirebase = createFirebaseVerifier();
@@ -140,6 +141,38 @@ function providerFor(request) {
   if (host === 'claude.ai') return 'claude';
   return 'assistant';
 }
+/** Says yes to a waiting request for this account. */
+async function approveRequest(env, owner, id) {
+  const snapshot = await (await ledgerCall(env, owner, 'snapshot')).json();
+  if (!snapshot.connected) return json({ error: 'Turn on sharing in Groo Money first.' }, 409);
+  const info = await ticketCall(env, id, 'describe');
+  if (!info.ok) return info;
+  const details = await info.json();
+  const granted = await ledgerCall(env, owner, 'grant', { connectionID: id, provider: details.provider });
+  if (!granted.ok) return granted;
+  return ticketCall(env, id, 'approve', { owner, epoch: snapshot.epoch, connectionID: id });
+}
+// Claude's and OpenAI's reviewers have no iPhone build, so their made-up accounts can say yes on the web page.
+// Everyone else says yes in the app. With REVIEW_OWNERS unset, this doesn't exist.
+const reviewOwners = env => String(env.REVIEW_OWNERS ?? '').split(',').map(value => value.trim()).filter(value => ownerPattern.test(value));
+async function reviewSignIn(request, env) {
+  const limited = await ticketCall(env, 'review-tries-' + digest(request.headers.get('CF-Connecting-IP') ?? 'unavailable'), 'limit', { max: 20 });
+  if (!limited.ok) return json({ error: 'Too many tries. Wait an hour.' }, 429);
+  const input = await body(request, 16000), refused = () => json({ error: 'That isn’t a reviewer sign-in.' }, 403);
+  if (!ticketPattern.test(input.id ?? '') || typeof input.email !== 'string' || typeof input.password !== 'string' || input.email.length > 254 || input.password.length > 200) return refused();
+  // The browser has to be the one that started this request.
+  const pending = await ticketCall(env, input.id, 'poll', { proof: input.proof, handle: input.handle });
+  if (pending.status !== 202) return pending.ok ? json({ error: 'This request was already approved.' }, 409) : pending;
+  const reply = await fetch(`https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=${encodeURIComponent(env.FIREBASE_API_KEY)}`, {
+    method: 'POST', redirect: 'manual', signal: AbortSignal.timeout(10000),
+    headers: { 'Content-Type': 'application/json', 'X-Ios-Bundle-Identifier': env.APPLE_BUNDLE_ID ?? 'com.sean.tender' },
+    body: JSON.stringify({ email: input.email, password: input.password, returnSecureToken: true }),
+  });
+  if (!reply.ok) return refused();
+  const owner = await verifyFirebase((await reply.json()).idToken, env).catch(() => null);
+  if (!reviewOwners(env).includes(owner)) return refused();
+  return approveRequest(env, owner, input.id);
+}
 async function firebaseOwner(request, env) {
   const value = request.headers.get('Authorization') ?? '';
   if (!value.startsWith('Bearer ')) throw new AuthError();
@@ -170,12 +203,22 @@ function makeProvider(base) {
             if (!code) return json({ error: 'Try connecting again.' }, 503);
             const headers = consent.headers;
             for (const [name, value] of Object.entries(pageHeaders(nonce))) headers.set(name, value);
-            return new Response(consentPage({ details, provider, id, code, proof, handle: consent.handle, nonce }), { headers });
+            return new Response(consentPage({ details, provider, id, code, proof, handle: consent.handle, nonce, review: reviewOwners(env).length > 0 }), { headers });
           } catch (error) { return json({ error: error instanceof AuthorizationError ? error.description : 'Could not verify this connection request. Start again from your AI app.' }, 400); }
         }
         if (request.method === 'GET' && /^\/connect\/(claude|chatgpt)$/.test(path)) {
           const nonce = randomBytes(24).toString('base64');
           return new Response(setupPage(base, path.slice('/connect/'.length), nonce), { headers: pageHeaders(nonce) });
+        }
+        // OpenAI checks that we own this address by reading back the token it gave us.
+        if (request.method === 'GET' && path === '/.well-known/openai-apps-challenge' && env.OPENAI_CHALLENGE) return new Response(env.OPENAI_CHALLENGE, { headers: { 'Content-Type': 'text/plain' } });
+        if (request.method === 'GET' && ['/privacy', '/terms', '/support'].includes(path)) {
+          const nonce = randomBytes(24).toString('base64'), page = publicPage(path.slice(1), { publisher: env.PUBLISHER_NAME, contact: env.SUPPORT_EMAIL, base, nonce });
+          return page ? new Response(page, { headers: pageHeaders(nonce) }) : json({ error: 'This page is not ready yet.' }, 404);
+        }
+        if (path === '/oauth/review' && request.method === 'POST' && reviewOwners(env).length) {
+          if (request.headers.get('Origin') !== base) return json({ error: 'Open the original sign-in page.' }, 403);
+          return reviewSignIn(request, env);
         }
         if (path === '/oauth/poll' && request.method === 'POST') {
           if (request.headers.get('Origin') !== base) return json({ error: 'Open the original sign-in page.' }, 403);
@@ -241,16 +284,7 @@ function makeProvider(base) {
             }
             if (!ticketPattern.test(id)) return json({ error: 'Invalid connection code.' }, 400);
             if (request.method === 'GET') return ticketCall(env, id, 'describe');
-            if (request.method === 'POST') {
-              const snapshot = await (await ledgerCall(env, owner, 'snapshot')).json();
-              if (!snapshot.connected) return json({ error: 'Turn on sharing in Groo Money first.' }, 409);
-              const info = await ticketCall(env, id, 'describe');
-              if (!info.ok) return info;
-              const details = await info.json();
-              const granted = await ledgerCall(env, owner, 'grant', { connectionID: id, provider: details.provider });
-              if (!granted.ok) return granted;
-              return ticketCall(env, id, 'approve', { owner, epoch: snapshot.epoch, connectionID: id });
-            }
+            if (request.method === 'POST') return approveRequest(env, owner, id);
           }
           return json({ error: 'Unknown account operation.' }, 404);
         }
