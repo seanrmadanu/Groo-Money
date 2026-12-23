@@ -52,7 +52,8 @@ which has to stay the same for updates to reach people who already have the app.
 - With `ICLOUD_CONTAINER` and `ICLOUD_ENTITLEMENTS` both empty, a build has no iCloud and the screens hide it.
 - `icloud-schema.ckdb` describes the record types. In CloudKit Console, import it into Development, then
   deploy the schema to Production. TestFlight and App Store builds use Production and **can't save until this
-  is done**. Production record types and fields can't be removed later.
+  is done**. Production record types and fields can't be removed later. This was
+  done on December 23, 2026; repeat it only when the schema file changes.
 
 Development and Production keep separate data, so a copy saved by a build from Xcode won't appear
 in a TestFlight build.
