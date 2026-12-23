@@ -163,6 +163,7 @@ struct RecurringForm: View {
                     if store.ledger.appPreferences?.remindersEnabled == false {
                         Text("\(AppName.text) reminders are off in Settings.").font(.footnote).foregroundStyle(Ink.warning)
                     }
+                    if store.notificationPermission == .denied { NotificationsOffNote() }
                 }
             }
             if existing != nil {
@@ -234,7 +235,7 @@ struct RecurringForm: View {
             let sameSchedule = existing.cycle == cycle && Calendar.current.isDate(existing.nextDue, inSameDayAs: due)
             bill.recurrenceAnchor = sameSchedule ? (existing.recurrenceAnchor ?? existing.nextDue) : due
         } else { bill.recurrenceAnchor = due }
-        if bill.remind { guard await store.enableReminders() else { return } }
+        if bill.remind { _ = await store.enableReminders() }
         if paid { bill.nextDue = bill.advanced(); bill.trialEndsAt = nil }
         let result = store.update { ledger in
             if !ledger.categories.contains(where: { $0.id == category }) {

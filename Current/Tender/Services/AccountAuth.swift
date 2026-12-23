@@ -282,7 +282,7 @@ final class AccountAuth: NSObject, ASWebAuthenticationPresentationContextProvidi
     private func clearDeviceState() {
         UNUserNotificationCenter.current().removeAllPendingNotificationRequests()
         UNUserNotificationCenter.current().removeAllDeliveredNotifications()
-        for key in ["openShopping", QuickActionsIntent.pendingKey, "pendingAIConnection"] { UserDefaults.standard.removeObject(forKey: key) }
+        for key in ["openShopping", QuickActionsIntent.pendingKey, "pendingAIConnection", AppNotifications.pendingKey] { UserDefaults.standard.removeObject(forKey: key) }
         TenderVoiceRequest.shared.clear()
     }
     func clearMessage() { message = nil; messageIsNotice = false }

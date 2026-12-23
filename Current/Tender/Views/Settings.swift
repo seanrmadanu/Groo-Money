@@ -8,6 +8,8 @@ struct SettingsView: View {
     @Environment(AccountAuth.self) private var auth
     @Environment(LedgerStore.self) private var store
     @AppStorage(QuickActionsIntent.setupKey) private var shortcutReady = false
+    /// Only the Settings tab can start the tour, because it walks through the other tabs.
+    @Environment(AppTour.self) private var tour: AppTour?
     @State private var previewingLoadingScreen = false
     var body: some View {
         let ledger = store.ledger
@@ -41,6 +43,10 @@ struct SettingsView: View {
                 if ledger.isDemo { NavigationLink("Review Old Sample Data") { SampleCleanupView() } }
             }.paperListRows()
             Section(caps: "About") {
+                if let tour {
+                    Button { tour.start() } label: { Label("Take the App Tour", systemImage: "map").labelStyle(SettingsIconStyle(tile: 0x3F7A4E)) }
+                        .accessibilityIdentifier("start-app-tour")
+                }
                 Button { previewingLoadingScreen = true } label: { Label("Preview Loading Screen", systemImage: "eye").labelStyle(SettingsIconStyle(tile: 0x5C8052)) }
                     .accessibilityIdentifier("preview-loading-screen")
                 LabeledContent("Version", value: "\(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "—") (\(Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "—"))")
@@ -141,8 +147,7 @@ private struct NovaSettingsView: View {
 struct UpdateSettingsView: View {
     @Environment(LedgerStore.self) private var store
     @Environment(\.scenePhase) private var phase
-    @Environment(\.openURL) private var openURL
-    @State private var permission: UNAuthorizationStatus?
+    @State private var testSent = false
     var body: some View {
         PaperForm {
             Section {
@@ -153,19 +158,16 @@ struct UpdateSettingsView: View {
                     }
                     if saved { Task { await store.refreshReminders() } }
                 })).accessibilityIdentifier("app-reminders-enabled")
-                switch permission {
+                switch store.notificationPermission {
                 case nil: EmptyView()
-                case .notDetermined:
-                    Button("Enable Notifications") { Task { _ = await store.enableReminders(); await store.refreshReminders(); await checkPermission() } }
-                case .denied:
-                    Text("Notifications are off for \(AppName.text), so reminders can’t appear.").font(.footnote).foregroundStyle(Ink.warning)
-                    Button("Open iPhone Settings") {
-                        if let url = URL(string: UIApplication.openNotificationSettingsURLString) { openURL(url) }
-                    }
-                default: LabeledContent("Notifications", value: "Allowed")
+                case .notDetermined, .denied: NotificationsOffNote()
+                default:
+                    LabeledContent("Notifications", value: "Allowed")
+                    Button("Send a Test Notification") { sendTest() }.accessibilityIdentifier("send-test-notification")
+                    if testSent { Text("It arrives in 5 seconds. Lock your iPhone to see it there. If nothing appears, check Focus and iPhone Settings → Notifications.").font(.footnote).foregroundStyle(Ink.muted) }
                 }
             } header: { SectionTitle("Reminders") }
-              footer: { Text("Shopping reminders arrive 1 hour before the time you confirm. Subscription and trial reminders arrive at 9 AM on the day you choose. Up to 60 upcoming reminders are scheduled at a time.") }
+              footer: { Text("Shopping reminders arrive 1 hour before the time you confirm. Subscription and trial reminders arrive at 9 AM on the day you choose. Tap one to open what it’s about. Up to \(Ledger.reminderLimit) upcoming reminders are scheduled at a time.") }
             Section {
                 if store.hasBankAccounts || store.hasPendingBankImport || store.bankMessage != nil { BankSyncStatusView() }
                 else { Text("No bank connected").foregroundStyle(Ink.muted) }
@@ -174,10 +176,13 @@ struct UpdateSettingsView: View {
         }.paperForm().navigationTitle("Updates & Reminders")
             .pullToRefresh(.accounts)
             // Runs again when people come back from iPhone Settings.
-            .task(id: phase) { if phase == .active { await checkPermission() } }
+            .task(id: phase) { if phase == .active { await store.checkNotificationPermission() } }
     }
-    private func checkPermission() async {
-        permission = await UNUserNotificationCenter.current().notificationSettings().authorizationStatus
+    private func sendTest() {
+        Task {
+            do { try await AppNotifications.sendTest(); testSent = true }
+            catch { store.error = "The test notification couldn’t be sent." }
+        }
     }
 }
 struct ShortcutSettingsView: View {

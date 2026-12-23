@@ -899,6 +899,31 @@ final class TenderUITests: XCTestCase {
         restart(); accounts()
         XCTAssertTrue(app.buttons["account-Keep me"].waitForExistence(timeout: 5))
     }
+    func testNewPersonSeesTheTourOnceAndCanReplayIt() {
+        app.terminate(); app.launchArguments = ["--ui-testing", "--app-tour-test"]; app.launch()
+        let title = app.staticTexts["tour-title"]
+        XCTAssertTrue(title.waitForExistence(timeout: 15))
+        for step in ["Welcome to Groo Money", "Plan with envelopes", "Know the price before you pay", "See where it went", "Ask Nova", "Connect your accounts"] {
+            expectation(for: NSPredicate(format: "label == %@", step), evaluatedWith: title); waitForExpectations(timeout: 5)
+            saveScreen("Tour: " + step)
+            app.buttons["tour-next"].tap()
+        }
+        expectation(for: NSPredicate(format: "label == %@", "Get a heads-up before bills"), evaluatedWith: title); waitForExpectations(timeout: 5)
+        saveScreen("Tour: reminders")
+        app.buttons["tour-done"].tap()
+        XCTAssertTrue(title.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Record Purchase"].isHittable)
+
+        openSettings()
+        tap(app.buttons["start-app-tour"])
+        XCTAssertTrue(title.waitForExistence(timeout: 5))
+        app.buttons["tour-skip"].tap()
+        XCTAssertTrue(title.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Record Purchase"].isHittable, "Leaving the tour returns Home")
+    }
+    func testTheTourStaysAwayWhenNobodyIsNew() {
+        XCTAssertFalse(app.staticTexts["tour-title"].waitForExistence(timeout: 2))
+    }
     func testSettingsPreviewsAndDismissesLoadingScreen() {
         openSettings()
         tap(app.buttons["preview-loading-screen"])

@@ -379,6 +379,7 @@ struct GroceryForm: View {
                 if remind && plannedAt.addingTimeInterval(-3600) <= Date() {
                     Text("Choose a time more than an hour ahead, or turn the reminder off.").font(.caption).foregroundStyle(Ink.warning)
                 }
+                if remind && store.notificationPermission == .denied { NotificationsOffNote() }
                 if scanning { ProgressView("Reading label…") }
                 if let message { Text(message).font(.caption).foregroundStyle(Ink.warning) }
                 Button("Record Purchase") { Task { await save(purchase: true) } }.disabled(!valid || (Money.cents(price) ?? 0) <= 0)
@@ -428,7 +429,7 @@ struct GroceryForm: View {
         guard valid else { message = "Enter an item, a valid optional price, and a future reminder time."; return }
         saving = true; inputFocused = false
         defer { saving = false }
-        if remind && !purchase { guard await store.enableReminders() else { return } }
+        if remind && !purchase { _ = await store.enableReminders() }
         var file: String?
         do { if let imageData, Money.cents(price) != nil { file = try store.attach(imageData, extension: "jpg") } }
         catch { message = "Photo could not be saved."; return }

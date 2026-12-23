@@ -1,7 +1,7 @@
 import SwiftUI
 import UIKit
 
-enum SheetRoute: String, Identifiable { case expense, shopping, quickActions, settings, account, recurring, grocery, voice; var id: String { rawValue } }
+enum SheetRoute: String, Identifiable { case expense, shopping, quickActions, settings, account, recurring, grocery, voice, subscriptions; var id: String { rawValue } }
 struct RootView: View {
     @Environment(LedgerStore.self) private var store
     @Environment(\.scenePhase) private var phase
@@ -17,6 +17,7 @@ struct RootView: View {
     @State private var settingsPath: [SettingsRoute] = []
     @State private var settingsRootID = UUID()
     @State private var settingsAvatar: UIImage?
+    @State private var tour = AppTour()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var body: some View {
         @Bindable var store = store
@@ -26,7 +27,7 @@ struct RootView: View {
                 NavigationStack { BudgetView(onEditing: { budgetEditing = $0 }) }.toolbar(.hidden, for: .tabBar).tag(1)
                 NavigationStack { GroceryView(sheet: $sheet) }.toolbar(.hidden, for: .tabBar).tag(3)
                 NavigationStack { ActivityView() }.toolbar(.hidden, for: .tabBar).tag(2)
-                NavigationStack(path: $settingsPath) { SettingsView().navigationDestination(for: SettingsRoute.self) { route in
+                NavigationStack(path: $settingsPath) { SettingsView().environment(tour).navigationDestination(for: SettingsRoute.self) { route in
                     switch route {
                     case .profile: ProfileSettingsView()
                     case .aiConnections: AIConnectionsView()
@@ -42,11 +43,16 @@ struct RootView: View {
             // content needs extra room at its end.
             .environment(\.floatingDockHeight, showsMenu ? dockHeight : 0)
             .environment(\.settingsShortcut, SettingsShortcut(avatar: settingsAvatar) { tab = 4 })
+            .accessibilityHidden(tour.active)
+            // Below the menu bar, which stays clear so each step can point at it.
+            AppTourOverlay(tour: tour, dockHeight: dockHeight)
+                .animation(reduceMotion ? nil : .easeInOut(duration: 0.25), value: tour.stop)
             VStack(spacing: 0) {
                 // Always here, so turning voice off keeps the conversation. It draws only Nova's card and chat page.
                 VoiceModeView(onHome: { nova.on = false; nova.chat = false; tab = 0 }, nova: nova)
                 if showsMenu {
-                    MoneyDock(tab: $tab, nova: nova)
+                    MoneyDock(tab: $tab, nova: nova, pointsAtNova: tour.stop == .nova)
+                        .allowsHitTesting(!tour.active).accessibilityHidden(tour.active)
                         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { dockHeight = $0 }
                         .accessibilityElement(children: .contain)
                         .accessibilityIdentifier("money-dock")
@@ -59,7 +65,12 @@ struct RootView: View {
         .environment(\.paletteMood, nova.on ? .sea : .green)
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.45), value: nova.on)
         .onChange(of: nova.idle) { _, idle in
-            if idle { openVoiceIfNeeded(); openShoppingIfNeeded(); openQuickActionsIfNeeded(); openAssistantScreenIfNeeded() }
+            if idle { openVoiceIfNeeded(); openShoppingIfNeeded(); openQuickActionsIfNeeded(); openAssistantScreenIfNeeded(); openNotificationIfNeeded() }
+        }
+        .onChange(of: tour.stop) { _, stop in
+            if stop == .connect { settingsPath = []; settingsRootID = UUID() }
+            if stop == nil { UserDefaults.standard.set(true, forKey: AppTour.seenKey(store)) }
+            tab = stop?.tab ?? 0
         }
         .task(id: store.ledger.profilePhoto?.croppedImage) {
             settingsAvatar = store.ledger.profilePhoto.flatMap { photo in
@@ -77,11 +88,12 @@ struct RootView: View {
                 case .recurring: RecurringForm()
                 case .grocery: GroceryForm()
                 case .voice: VoiceModeView(initialRequest: voiceInput, onHome: { tab = 0; sheet = nil })
+                case .subscriptions: SubscriptionsView().toolbar { ToolbarItem(placement: .cancellationAction) { Button("Done") { sheet = nil } } }
                 }
             }.environment(store).tint(Ink.green)
         }
         .fullScreenCover(item: $novaWake, onDismiss: {
-            openVoiceIfNeeded(); openShoppingIfNeeded(); openQuickActionsIfNeeded(); openAssistantScreenIfNeeded()
+            openVoiceIfNeeded(); openShoppingIfNeeded(); openQuickActionsIfNeeded(); openAssistantScreenIfNeeded(); openNotificationIfNeeded()
         }) { input in
             NavigationStack {
                 VoiceModeView(initialRequest: input, onHome: { tab = 0; novaWake = nil })
@@ -101,16 +113,18 @@ struct RootView: View {
         .onReceive(NotificationCenter.default.publisher(for: .openShopping)) { _ in openShoppingIfNeeded() }
         .onReceive(NotificationCenter.default.publisher(for: .openQuickActions)) { _ in openQuickActionsIfNeeded() }
         .onReceive(NotificationCenter.default.publisher(for: .openAIConnection)) { _ in openAIIfNeeded() }
+        .onReceive(NotificationCenter.default.publisher(for: .openNotification)) { _ in openNotificationIfNeeded() }
         .onChange(of: phase) { _, phase in
             guard phase == .active else { return }
-            openVoiceIfNeeded(); openShoppingIfNeeded(); openQuickActionsIfNeeded(); openAssistantScreenIfNeeded()
+            openVoiceIfNeeded(); openShoppingIfNeeded(); openQuickActionsIfNeeded(); openAssistantScreenIfNeeded(); openNotificationIfNeeded()
             Task { await store.gmail.refresh(store: store) }
             Task { await store.refreshReminders(); await store.synchronizeCloud() }
             Task { await store.networkDidChange() }
         }
         .onAppear {
             voiceRequest.attach(store)
-            openVoiceIfNeeded(); openShoppingIfNeeded(); openQuickActionsIfNeeded(); openAIIfNeeded(); openAssistantScreenIfNeeded()
+            openVoiceIfNeeded(); openShoppingIfNeeded(); openQuickActionsIfNeeded(); openAIIfNeeded(); openAssistantScreenIfNeeded(); openNotificationIfNeeded()
+            startTourIfNew()
         }
         .onDisappear { voiceRequest.detach(store) }
         .onChange(of: voiceRequest.pending) { _, _ in openVoiceIfNeeded() }
@@ -121,6 +135,7 @@ struct RootView: View {
                 openVoiceIfNeeded()
                 openQuickActionsIfNeeded()
                 openAssistantScreenIfNeeded()
+                openNotificationIfNeeded()
             }
         }
         .task {
@@ -165,6 +180,19 @@ struct RootView: View {
               sheet == nil || sheet == .quickActions else { return }
         UserDefaults.standard.removeObject(forKey: QuickActionsIntent.pendingKey)
         sheet = .quickActions
+    }
+    private func openNotificationIfNeeded() {
+        guard sheet == nil, novaWake == nil, nova.idle, let kind = AppNotifications.takePending() else { return }
+        switch kind {
+        case .bill: sheet = .subscriptions
+        case .shopping: withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.3)) { tab = 3 }
+        }
+    }
+    /// Waits for another launch if something was already asked for, such as finishing an AI connection.
+    private func startTourIfNew() {
+        guard sheet == nil, novaWake == nil, nova.idle, tab == 0, !tour.active, AppTour.shouldStart(for: store) else { return }
+        Task { await store.checkNotificationPermission() }
+        tour.start()
     }
     private func openAIIfNeeded() {
         guard let code = UserDefaults.standard.string(forKey: "pendingAIConnection") else { return }
@@ -283,6 +311,13 @@ struct OverviewView: View {
                 Label(message, systemImage: "icloud.slash").font(.footnote.weight(.medium)).foregroundStyle(Ink.warning)
                     .padding(.horizontal, 12).padding(.vertical, 9).background(Ink.card, in: RoundedRectangle(cornerRadius: 14))
             }
+            if store.remindersAreSilent {
+                VStack(alignment: .leading, spacing: 4) {
+                    Label("Your reminders can’t reach you yet", systemImage: "bell.slash").font(.subheadline.weight(.semibold))
+                    NotificationsOffNote().buttonStyle(.plain).font(.subheadline.weight(.semibold)).frame(minHeight: 44)
+                }.padding(14).frame(maxWidth: .infinity, alignment: .leading).background(Ink.card, in: RoundedRectangle(cornerRadius: 14))
+                    .accessibilityElement(children: .contain).accessibilityIdentifier("reminders-silent")
+            }
             if ledger.activeAccounts.isEmpty {
                 marksHorizon(VStack(alignment: .leading, spacing: 20) {
                     Label("Add an account or cash wallet", systemImage: "wallet.bifold").font(.title3.weight(.semibold))
@@ -384,6 +419,8 @@ struct OverviewView: View {
 private struct MoneyDock: View {
     @Binding var tab: Int
     let nova: NovaControl
+    /// The app tour is talking about Nova.
+    var pointsAtNova = false
     @Namespace private var selection
     @Environment(\.accessibilityReduceMotion) private var reduced
     @Environment(\.accessibilityReduceTransparency) private var solid
@@ -410,6 +447,7 @@ private struct MoneyDock: View {
             item(3, "Groceries", "basket", Tone.grocery)
             item(2, "Activity", "chart.xyaxis.line", Tone.activity)
             NovaKey(nova: nova).zIndex(1)
+                .overlay { if pointsAtNova { Capsule().strokeBorder(Ink.accent, lineWidth: 2).allowsHitTesting(false) } }
         }.dynamicTypeSize(...DynamicTypeSize.xLarge) // Fixed width, so a long press shows each name large instead.
             .buttonStyle(.plain).foregroundStyle(Ink.green).padding(5)
             .animation(reduced ? nil : .snappy(duration: 0.32), value: tab)

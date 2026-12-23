@@ -5,6 +5,7 @@ import AppIntents
 struct TenderApp: App {
     @State private var auth = AccountAuth()
     @Environment(\.scenePhase) private var phase
+    init() { AppNotifications.start() }
     var body: some Scene {
         WindowGroup {
             Group {

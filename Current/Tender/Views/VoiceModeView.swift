@@ -849,7 +849,7 @@ struct VoiceModeView: View {
             guard isCurrent(session, proposal.identity) else { return }
             guard allowed else {
                 self.proposal = nil
-                reply(store.error ?? "Notifications couldn’t be enabled.", scroll: true)
+                reply(store.error ?? "Notifications are off. Turn on \(AppName.text) in iPhone Settings → Notifications.", scroll: true)
                 return
             }
         }
