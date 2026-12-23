@@ -30,7 +30,7 @@ Phone prerequisites: https://firebase.google.com/docs/auth/ios/phone-auth
 
 ## Reset App
 
-Settings → Your data → Reset App opens a dedicated reset screen reusing the existing deletion logic. It offers a confirmation, Save Backup Then Delete, and Cancel. After successful reset it clears preferences, pauses bank access and posts resetToLogin to the application root. The normal login-first route means Settings becomes reachable again only once real authentication is wired.
+Settings → Privacy & Delete Data → Reset App reuses the existing deletion logic. It asks for confirmation and offers Save Backup Then Delete, Delete Without a Backup, and Cancel. After successful reset it clears preferences, pauses bank access and posts resetToLogin to the application root. The normal login-first route means Settings becomes reachable again only once real authentication is wired.
 
 Reset clears local ledger, photos, recovery copies, Gmail credentials and bank credentials through the existing eraseLocalData path. Saved bank connections are revoked first when bridge credentials are available. Remote revocation failures stop the reset and report an error; missing credentials produce the existing warning that old remote access cannot be verified. Exported Files backups and Google permission grants are not removed. No online Tender account exists to delete yet.
 

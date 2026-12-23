@@ -644,7 +644,8 @@ final class TenderUITests: XCTestCase {
         tap(app.buttons["Archive"])
         XCTAssertTrue(app.navigationBars["Archive"].waitForExistence(timeout: 5))
         tap(app.buttons["Restore"].firstMatch)
-        XCTAssertTrue(app.staticTexts["No archived envelopes"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["archive-empty"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["Restore"].exists)
     }
     func testHomeSubscriptionsAndTransactionDateMenu() {
         saveScreen("Home transactions and subscriptions switch")
@@ -799,6 +800,45 @@ final class TenderUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Daily spending · USD"].exists)
         saveScreen("Activity weekly statistics")
     }
+    func testSettingsShowsWhatIsOnAndKeepsEveryPage() {
+        openSettings()
+        XCTAssertEqual(app.buttons["Bank Updates & Reminders"].value as? String, "On")
+        saveScreen("Settings top")
+        tap(app.buttons["Bank Updates & Reminders"])
+        tap(app.switches["app-reminders-enabled"].switches.firstMatch)
+        saveScreen("Reminders page")
+        app.navigationBars.buttons.firstMatch.tap()
+        XCTAssertEqual(app.buttons["Bank Updates & Reminders"].value as? String, "Off")
+        let pages = [("Accounts & Cash Wallet", "Accounts"), ("Subscription Emails", "Subscription Emails"), ("nova-settings", "Hey Nova"),
+                     ("ai-connections-settings", "AI Connections"), ("Quick Actions Shortcut", "Quick Actions Shortcut"),
+                     ("Archive", "Archive"), ("Backup & Restore", "Backup & Restore"), ("Privacy & Delete Data", "Privacy & Delete Data")]
+        for (row, title) in pages {
+            tapAboveDock(app.buttons[row])
+            XCTAssertTrue(app.navigationBars[title].waitForExistence(timeout: 5), title)
+            saveScreen("Settings page " + title)
+            app.navigationBars.buttons.firstMatch.tap()
+            XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 5))
+        }
+        reveal(app.buttons["sign-out"]); saveScreen("Settings bottom")
+    }
+    func testEachDeleteChoiceAsksFirstAndCancelKeepsData() {
+        accounts(); addAccount("Keep me", "50.00")
+        app.navigationBars.buttons.firstMatch.tap()
+        tapAboveDock(app.buttons["Privacy & Delete Data"])
+        for (row, question) in [("wipe-bank-information", "bank"), ("delete-all-data", "Delete all"), ("reset-app", "Reset")] {
+            tapAboveDock(app.buttons[row])
+            XCTAssertTrue(app.buttons["Delete Without a Backup"].waitForExistence(timeout: 5), row)
+            // Without saved bank settings, the question warns about old bank access instead.
+            let asked = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@ OR label CONTAINS %@", question, "Old remote bank access")).firstMatch
+            XCTAssertTrue(asked.exists, row)
+            saveScreen("Confirm " + row)
+            let cancel = app.buttons["Cancel"].firstMatch
+            if cancel.exists { cancel.tap() } else { app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.08)).tap() }
+            XCTAssertTrue(app.buttons["Delete Without a Backup"].waitForNonExistence(timeout: 5))
+        }
+        restart(); accounts()
+        XCTAssertTrue(app.buttons["account-Keep me"].waitForExistence(timeout: 5))
+    }
     func testSettingsPreviewsAndDismissesLoadingScreen() {
         openSettings()
         tap(app.buttons["preview-loading-screen"])
@@ -832,13 +872,13 @@ final class TenderUITests: XCTestCase {
         XCTAssertEqual(app.staticTexts["profile-display-name"].label, "Test Member Updated")
         XCTAssertEqual(app.staticTexts["profile-member-since"].label, "Member since 2021")
         saveScreen("Settings profile photo name and member year")
-        tap(app.buttons["profile-settings"])
+        tap(app.buttons["profile-settings-header"])
         XCTAssertTrue(app.buttons["change-profile-photo"].exists)
         XCTAssertFalse(app.sliders["profile-frame-size"].exists)
         XCTAssertFalse(app.buttons["reset-profile-frame-size"].exists)
         saveScreen("Fixed larger Settings profile photo without size controls")
         app.navigationBars.buttons.firstMatch.tap()
-        tap(app.buttons["profile-settings"])
+        tap(app.buttons["profile-settings-header"])
         XCTAssertFalse(app.sliders["profile-frame-size"].exists)
         saveScreen("Profile settings photo and name controls")
     }
@@ -981,7 +1021,7 @@ final class TenderUITests: XCTestCase {
         saveScreen("Archived card with transaction history")
         app.navigationBars.buttons.firstMatch.tap()
         tap(app.buttons["Restore"].firstMatch)
-        XCTAssertTrue(app.staticTexts["No archived accounts"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Other Bank · Savings · ··9876"].waitForNonExistence(timeout: 5))
     }
     func testQuickStartupRefreshFinishesBeforeHome() {
         app.terminate()
@@ -1470,7 +1510,10 @@ final class TenderUITests: XCTestCase {
         XCTAssertTrue(text(containing: "$2,400.00").waitForExistence(timeout: 5))
         XCTAssertTrue(text(containing: "Avery’s Bakery").exists)
         openSettings()
-        tap(app.buttons["Bank Updates & Reminders"]); tap(app.buttons["Enable Notifications"])
+        tap(app.buttons["Bank Updates & Reminders"])
+        // An earlier run may already have allowed notifications on this simulator.
+        let enable = app.buttons["Enable Notifications"]
+        if enable.waitForExistence(timeout: 3) { enable.tap() }
         let allow = XCUIApplication(bundleIdentifier: "com.apple.springboard").buttons["Allow"]
         if allow.waitForExistence(timeout: 4) { allow.tap() }
         app.navigationBars.buttons.firstMatch.tap()

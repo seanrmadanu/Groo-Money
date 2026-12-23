@@ -12,6 +12,10 @@ struct ProfileIdentityHeader: View {
                 Text(store.ledger.profileName ?? auth.profile?.displayName ?? "Your profile")
                     .font(.title3.weight(.semibold)).foregroundStyle(Ink.heading)
                     .lineLimit(2).accessibilityIdentifier("profile-display-name")
+                if !auth.email.isEmpty {
+                    Text(auth.email).font(.subheadline).foregroundStyle(Ink.muted)
+                        .lineLimit(1).truncationMode(.middle).accessibilityIdentifier("profile-email")
+                }
                 if let date = auth.profile?.memberSince {
                     Text("Member since \(date.formatted(.dateTime.year()))").font(.subheadline).foregroundStyle(Ink.muted)
                         .accessibilityIdentifier("profile-member-since")

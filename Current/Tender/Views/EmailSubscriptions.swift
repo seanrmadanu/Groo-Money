@@ -8,10 +8,9 @@ struct EmailSubscriptionsView: View {
     var body: some View {
         List {
             Section {
-                Text("Find free trials, renewals and cancellation notices across your Gmail addresses. Connecting email is optional; bank estimates and manual tracking still work.")
+                Text("Finds free trials, renewals and cancellations in your Gmail. It’s optional.")
                 if !store.gmail.configured {
-                    Label("Gmail setup required", systemImage: "wrench.and.screwdriver")
-                    Text("This build needs a Google iOS OAuth client and callback scheme before you can connect. You can paste a notice below in the meantime.").font(.footnote)
+                    Text("Gmail isn’t available in this version yet. You can paste a notice below instead.").font(.footnote).foregroundStyle(Ink.warning)
                 }
                 Button("Connect Gmail", systemImage: "envelope.badge") { consent = true }.disabled(!store.gmail.configured || store.gmail.busy)
                 Button("Check Emails", systemImage: "arrow.clockwise") { Task { await store.gmail.refresh(store: store, force: true) } }.disabled(store.gmail.busy || !store.gmail.configured || (store.ledger.subscriptionMailboxes ?? []).isEmpty)
@@ -19,18 +18,20 @@ struct EmailSubscriptionsView: View {
                 if store.gmail.busy { ProgressView("Checking email access…") }
                 if let message = store.gmail.message { Text(message).font(.footnote).foregroundStyle(Ink.muted) }
             }
-            Section(caps: "Connected addresses") {
-                ForEach(store.ledger.subscriptionMailboxes ?? []) { mailbox in
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text(mailbox.id)
-                        Text(mailbox.checkedAt.map { "Checked " + $0.formatted(date: .abbreviated, time: .shortened) } ?? "Not checked yet").font(.caption)
-                        Button("Disconnect", role: .destructive) { disconnect = mailbox.id }.disabled(store.gmail.busy)
+            if !(store.ledger.subscriptionMailboxes ?? []).isEmpty {
+                Section(caps: "Connected addresses") {
+                    ForEach(store.ledger.subscriptionMailboxes ?? []) { mailbox in
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text(mailbox.id)
+                            Text(mailbox.checkedAt.map { "Checked " + $0.formatted(date: .abbreviated, time: .shortened) } ?? "Not checked yet").font(.caption)
+                            Button("Disconnect", role: .destructive) { disconnect = mailbox.id }.disabled(store.gmail.busy)
+                        }
                     }
                 }
             }
             Section(caps: "Needs review") {
                 let pending = (store.ledger.subscriptionEmails ?? []).filter { !$0.reviewed }.sorted { $0.received > $1.received }
-                if pending.isEmpty { Text("No new notices. Connect an address or paste an email to get started.") }
+                if pending.isEmpty { Text("No new notices") }
                 ForEach(pending) { email in
                     Button { review = email } label: {
                         HStack(alignment: .top, spacing: 12) {
@@ -44,7 +45,7 @@ struct EmailSubscriptionsView: View {
                     }
                 }
             }
-            Section { Text("Email content can be wrong or misleading. Sender names are not proof of identity. Review dates, prices and service names before confirming. \(AppName.text) does not open email links, send mail, or cancel services for you. Disconnect stops this device's access; your Google Account lets you revoke the grant entirely.").font(.footnote) }
+            Section { Text("Emails can be wrong or fake, so check the name, date and price before you confirm. \(AppName.text) never opens links, sends mail or cancels services for you. Disconnect stops access on this device. To remove access entirely, use your Google Account.").font(.footnote) }
         }.paperForm().navigationTitle("Subscription Emails")
             .pullToRefresh(.subscriptionEmails)
             .confirmationDialog("Allow optional Gmail scanning?", isPresented: $consent, titleVisibility: .visible) {
