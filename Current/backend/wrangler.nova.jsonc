@@ -1,0 +1,25 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  // Not deployed. See ../docs/nova-paid-model.md before turning this on.
+  "name": "groo-money-nova",
+  "main": "nova-worker.mjs",
+  "compatibility_date": "2026-10-01",
+  "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
+  "workers_dev": true,
+  "preview_urls": false,
+  "vars": {
+    // Anything except "on" keeps the paid model off.
+    "NOVA_ENABLED": "off",
+    // The most all users together can spend in a calendar month (UTC), in dollars.
+    "NOVA_MONTHLY_USD": "5",
+    "NOVA_USER_DAILY": "20",
+    "NOVA_USER_MONTHLY": "200",
+    "FIREBASE_PROJECT_ID": "tender-84bd7",
+    "FIREBASE_API_KEY": "AIzaSyDurRm7JXsN-jduDKNGdClenrjlc0pugfo",
+    "APPLE_BUNDLE_ID": "com.sean.tender"
+  },
+  "durable_objects": {"bindings": [{"name": "NOVA_BUDGET", "class_name": "NovaBudget"}]},
+  "migrations": [{"tag": "v1-nova-budget", "new_sqlite_classes": ["NovaBudget"]}],
+  "observability": {"enabled": false},
+  "account_id": "037b277ea7a8baf6f1333d564201556e"
+}

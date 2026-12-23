@@ -1,0 +1,42 @@
+# Nova's paid model
+
+Status, 2026-12-23: built and tested with a stand-in for the paid model. It is not deployed, has no API key, and the app does not call it yet.
+
+## How a question is answered
+
+1. Nova's own rules try first, then Apple's on-device model where the iPhone has it. Both are free.
+2. Only a question neither can answer goes to `backend/nova-worker.mjs`, which asks Claude Haiku 5.5 to sort it into a fixed form: topic, period, store, category and so on (`backend/nova-plan.mjs`).
+3. The app looks up the answer from the ledger with `Tender/Core/NovaPlan.swift`. The model never sees or writes an amount from the ledger, and its form has no way to request a change.
+4. If the paid model is off, over a limit or unsure, the server replies with `unavailable` and a reason, and Nova stays on its free answers.
+
+## What leaves the phone
+
+The question, the previous question for follow-ups, today's date and the names of the budget categories. Balances, purchases, stores, notes and account names stay on the phone unless the person types them in the question. The server keeps no questions, and Anthropic deletes API inputs and outputs within 30 days by default. The app must get a clear yes before the first question is sent (App Review Guideline 5.1.2(i)); the server refuses requests without `consent: 1`.
+
+## Limits
+
+| Limit | Setting | Highest the code accepts |
+| --- | --- | --- |
+| Everyone together, per calendar month (UTC) | `NOVA_MONTHLY_USD`, $5 | $25 |
+| Everyone together, per day | a fifth of the month | |
+| One person, per day | `NOVA_USER_DAILY`, 20 questions | 50 |
+| One person, per month | `NOVA_USER_MONTHLY`, 200 questions | 500 |
+| One person, per minute | 5 questions | |
+| One network, per day | 100 questions | |
+| One question | 300 characters, one model call, 1,024 answer tokens, no retries | |
+
+Before each call, the server sets aside the most that call could cost. It replaces that with the real cost afterwards. If the reply is lost, the full amount stays counted. A missing or too-high monthly amount turns the paid model off. Prices are in `backend/nova-budget.mjs` next to the model name: change both together.
+
+## Turning it on
+
+Each step needs the owner's approval.
+
+1. In a separate Anthropic Console workspace, create an API key. Buy a small prepaid balance and leave auto-reload off. When the balance reaches zero, calls stop.
+2. In `backend`, run `npx wrangler secret put ANTHROPIC_API_KEY -c wrangler.nova.jsonc`. Never put the key in the app or in Git.
+3. Check real questions against the live model before anyone else uses it.
+4. Set `NOVA_ENABLED` to `on`, then `npx wrangler deploy -c wrangler.nova.jsonc`.
+5. Release an app build that asks for consent, calls the server, and shows how Nova read the question.
+
+## Turning it off
+
+Set `NOVA_ENABLED` to `off` in the Cloudflare dashboard, or disable the API key in the Anthropic Console. Either one is enough. The free Nova keeps working.
