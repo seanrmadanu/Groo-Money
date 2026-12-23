@@ -32,7 +32,7 @@ struct AIConnectionsView: View {
             #endif
             AIConflictChoice()
             Section {
-                Text("Ask Claude or ChatGPT about your budget, or tell it what you bought. You choose who can see it, and you can stop any time.")
+                Text("Connect your Claude or ChatGPT account to manage your budget from there. You can disconnect any time.")
                 ForEach([AssistantProvider.claude, .chatgpt], id: \.self) { provider in providerRow(provider) }
                 if !store.canConnectAI { Text("Sign in to your \(AppName.text) account first, then connect here.").font(.footnote) }
                 else if unavailable {
