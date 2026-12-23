@@ -27,7 +27,7 @@ struct AIConnectionsView: View {
                 if ProcessInfo.processInfo.arguments.contains("--ai-reminder-test") {
                     Button("Seed reminder conflict") { Task { do { try await AIConnectionsFixture.seedReminderConflict(store: store) } catch { store.error = error.localizedDescription } } }.accessibilityIdentifier("ai-fixture-reminder-conflict")
                     if store.cloudConflict != nil { Button("Resolve synthetic conflict with cloud") { Task { await store.resolveCloudConflict(usePhone: false) } }.accessibilityIdentifier("ai-fixture-resolve-cloud") }
-                    Button("Check pending test reminders") { Task { fixturePendingCount = await UNUserNotificationCenter.current().pendingNotificationRequests().filter { $0.identifier == "ai-conflict-fixture" }.count } }.accessibilityIdentifier("ai-check-pending-reminders")
+                    Button("Check pending test reminders") { Task { fixturePendingCount = await AIConnectionsFixture.pendingReminders() } }.accessibilityIdentifier("ai-check-pending-reminders")
                     Text("\(fixturePendingCount) scheduled test reminders").accessibilityIdentifier("ai-pending-count")
                 }
             }

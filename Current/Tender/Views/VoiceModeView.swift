@@ -95,6 +95,16 @@ struct VoiceModeView: View {
         let command: VoiceCommand
     }
 
+    /// How long Nova waits for the first word before it turns itself off.
+    private static let firstWordLimit: Double = {
+        #if DEBUG
+        let arguments = ProcessInfo.processInfo.arguments
+        // Screen tests can't speak, and a busy Mac can spend 15 seconds between two taps.
+        if arguments.contains("--ui-testing") { return arguments.contains("--nova-silence-test") ? 3 : 300 }
+        #endif
+        return 15
+    }()
+
     private struct SilenceWatch: Equatable {
         let active: Bool
         let transcript: String
@@ -169,7 +179,7 @@ struct VoiceModeView: View {
         }
         .task(id: SilenceWatch(active: audio.isListening, transcript: audio.transcript)) {
             guard audio.isListening else { return }
-            let timeout = audio.transcript.isEmpty ? 15.0 : 2.0
+            let timeout = audio.transcript.isEmpty ? Self.firstWordLimit : 2.0
             do { try await Task.sleep(for: .seconds(timeout)) } catch { return }
             audio.finishCapture()
         }
