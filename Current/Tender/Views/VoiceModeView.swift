@@ -341,7 +341,7 @@ struct VoiceModeView: View {
     }
 
     private var replyContent: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: Gap.item) {
             if !heard.isEmpty {
                 Text("“\(heard)”").font(.subheadline).foregroundStyle(Ink.muted).accessibilityIdentifier("nova-heard")
             }
@@ -360,13 +360,13 @@ struct VoiceModeView: View {
                 }
             }
             if let proposal {
-                VStack(alignment: .leading, spacing: 4) {
+                VStack(alignment: .leading, spacing: Gap.line) {
                     Text(proposal.change.title).font(.subheadline.weight(.semibold)).foregroundStyle(Ink.heading)
                     Text(proposal.change.detail).font(.subheadline).foregroundStyle(Ink.green)
-                }.padding(12).frame(maxWidth: .infinity, alignment: .leading)
-                    .background(Ink.periodControl, in: RoundedRectangle(cornerRadius: 14))
+                }.padding(Gap.item).frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Ink.periodControl, in: RoundedRectangle(cornerRadius: Round.inner))
                     .accessibilityElement(children: .combine).accessibilityIdentifier("nova-proposal")
-                HStack(spacing: 8) {
+                HStack(spacing: Gap.item) {
                     Button { Task { await save() } } label: { choice("Save", fill: Ink.action, text: Ink.onAction) }
                         .accessibilityIdentifier("voice-save")
                     Button(action: cancelProposal) { choice("Don’t save", fill: Ink.periodControl, text: Ink.heading) }
@@ -376,7 +376,7 @@ struct VoiceModeView: View {
                 Button { apply(suggestedRoute.command) } label: { choice(suggestedRoute.title, fill: Ink.action, text: Ink.onAction) }
                     .buttonStyle(.plain).accessibilityIdentifier("voice-open-suggestion")
             }
-        }.padding(16).frame(maxWidth: .infinity, alignment: .leading)
+        }.padding(Gap.card).frame(maxWidth: .infinity, alignment: .leading)
     }
     private func choice(_ title: String, fill: Color, text: Color) -> some View {
         Text(title).font(.headline).multilineTextAlignment(.center).foregroundStyle(text)
@@ -408,7 +408,7 @@ struct VoiceModeView: View {
             AssistantOrb(size: 50, isPlaying: audio.isListening || audio.isSpeaking || interpretation != nil)
                 .scaleEffect(wakeListening && !reduceMotion ? 1.12 : 1)
                 .animation(reduceMotion ? nil : .easeOut(duration: 0.25), value: wakeListening)
-            VStack(alignment: .leading, spacing: 3) {
+            VStack(alignment: .leading, spacing: Gap.line) {
                 Text(wakeListening && !isEmbedded ? "Nova is listening" : status)
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(Ink.heading)
@@ -434,14 +434,14 @@ struct VoiceModeView: View {
             }
         }
         .padding(.horizontal, 12)
-        .padding(.top, 8).padding(.bottom, 11)
+        .padding(.top, Gap.small).padding(.bottom, Gap.small + 3)
         .background {
             RoundedRectangle(cornerRadius: 22).fill(Color(fixed: 0xDDF45B))
             RoundedRectangle(cornerRadius: 22).fill(Ink.card).padding(.bottom, 3)
         }
         .frame(maxWidth: 660)
         .simultaneousGesture(dragChatAway, including: isEmbedded ? .all : .subviews)
-        .padding(.horizontal, 14).padding(.top, 6).padding(.bottom, 4)
+        .padding(.horizontal, Gap.card).padding(.top, 6).padding(.bottom, 4)
     }
 
     private var settingsMenu: some View {
@@ -469,7 +469,7 @@ struct VoiceModeView: View {
     private var chat: some View {
         ScrollViewReader { proxy in
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 15) {
+                LazyVStack(alignment: .leading, spacing: Gap.card) {
                     if conversation.isEmpty { startSuggestions }
                     ForEach(conversation) { bubble($0) }
                     if let proposal { confirmation(proposal) }
@@ -483,8 +483,7 @@ struct VoiceModeView: View {
                     }
                     Color.clear.frame(height: 1).id("nova-chat-end").accessibilityHidden(true)
                 }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 18)
+                .padding(Gap.card)
                 .frame(maxWidth: 660)
                 .frame(maxWidth: .infinity)
             }
@@ -502,7 +501,7 @@ struct VoiceModeView: View {
     }
 
     private var startSuggestions: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: Gap.item) {
             Text("What can I help you with?")
                 .font(.title2.weight(.semibold))
                 .foregroundStyle(Ink.heading)
@@ -517,9 +516,9 @@ struct VoiceModeView: View {
                         Image(systemName: "arrow.up.left").accessibilityHidden(true)
                     }
                     .foregroundStyle(Ink.accent)
-                    .padding(.horizontal, 14)
+                    .padding(.horizontal, Gap.card)
                     .frame(minHeight: 46)
-                    .background(Ink.card, in: RoundedRectangle(cornerRadius: 16))
+                    .background(Ink.card, in: RoundedRectangle(cornerRadius: Round.control))
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -529,7 +528,7 @@ struct VoiceModeView: View {
     }
 
     private func bubble(_ item: NovaMessage) -> some View {
-        VStack(alignment: .leading, spacing: 7) {
+        VStack(alignment: .leading, spacing: Gap.small) {
             Text(item.user ? "You" : "Nova")
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(Ink.muted)
@@ -558,14 +557,14 @@ struct VoiceModeView: View {
                 .disabled(audio.isCapturing || saving)
             }
         }
-        .padding(14)
-        .background(item.user ? Ink.periodControl : Ink.card, in: RoundedRectangle(cornerRadius: 20))
+        .padding(Gap.card)
+        .background(item.user ? Ink.periodControl : Ink.card, in: RoundedRectangle(cornerRadius: Round.card))
         .padding(item.user ? .leading : .trailing, 32)
         .frame(maxWidth: .infinity, alignment: item.user ? .trailing : .leading)
     }
 
     private func confirmation(_ proposal: Proposal) -> some View {
-        VStack(alignment: .leading, spacing: 9) {
+        VStack(alignment: .leading, spacing: Gap.small) {
             Text(proposal.change.title)
                 .font(.headline)
                 .accessibilityAddTraits(.isHeader)
@@ -578,11 +577,11 @@ struct VoiceModeView: View {
             .disabled(saving)
         }
         .foregroundStyle(Ink.heading)
-        .padding(14)
+        .padding(Gap.card)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Ink.card, in: RoundedRectangle(cornerRadius: 16))
+        .background(Ink.card, in: RoundedRectangle(cornerRadius: Round.card))
         .overlay {
-            RoundedRectangle(cornerRadius: 16)
+            RoundedRectangle(cornerRadius: Round.card)
                 .strokeBorder(Ink.accent, lineWidth: 1.5)
                 .allowsHitTesting(false)
         }
@@ -612,9 +611,9 @@ struct VoiceModeView: View {
                     .font(.footnote)
                     .foregroundStyle(Ink.heading)
                     .accessibilityIdentifier("nova-audio-feedback")
-                    .padding(.horizontal, 14).padding(.vertical, 9)
+                    .padding(.horizontal, Gap.card).padding(.vertical, Gap.small)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(Ink.card, in: RoundedRectangle(cornerRadius: 16))
+                    .background(Ink.card, in: RoundedRectangle(cornerRadius: Round.control))
                     .padding([.horizontal, .top], 12)
             }
             HStack(alignment: .bottom, spacing: 8) {
@@ -986,7 +985,7 @@ private struct NovaShortcutsSheet: View {
                             name = key
                             request = aliases[key] ?? ""
                         } label: {
-                            VStack(alignment: .leading, spacing: 4) {
+                            VStack(alignment: .leading, spacing: Gap.line) {
                                 Text(key).foregroundStyle(Ink.heading)
                                 Text(aliases[key] ?? "").font(.subheadline).foregroundStyle(Ink.muted)
                             }

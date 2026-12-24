@@ -21,7 +21,7 @@ struct EmailSubscriptionsView: View {
             if !(store.ledger.subscriptionMailboxes ?? []).isEmpty {
                 Section(caps: "Connected addresses") {
                     ForEach(store.ledger.subscriptionMailboxes ?? []) { mailbox in
-                        VStack(alignment: .leading, spacing: 6) {
+                        VStack(alignment: .leading, spacing: Gap.small) {
                             Text(mailbox.id)
                             Text(mailbox.checkedAt.map { "Checked " + $0.formatted(date: .abbreviated, time: .shortened) } ?? "Not checked yet").font(.caption)
                             Button("Disconnect", role: .destructive) { disconnect = mailbox.id }.disabled(store.gmail.busy)
@@ -34,9 +34,9 @@ struct EmailSubscriptionsView: View {
                 if pending.isEmpty { Text("No new notices") }
                 ForEach(pending) { email in
                     Button { review = email } label: {
-                        HStack(alignment: .top, spacing: 12) {
+                        HStack(alignment: .top, spacing: Gap.item) {
                             MerchantBadge(name: email.merchant, logoURL: store.merchantLogoURL(for: email.merchant))
-                            VStack(alignment: .leading, spacing: 5) {
+                            VStack(alignment: .leading, spacing: Gap.line) {
                                 Text(email.kind == "cancellation" ? "Cancellation detected" : email.kind == "trial" ? "Possible free trial" : "Possible renewal").font(.headline)
                                 Text(email.subject).lineLimit(3)
                                 Text(email.mailbox).font(.caption).foregroundStyle(Ink.muted)

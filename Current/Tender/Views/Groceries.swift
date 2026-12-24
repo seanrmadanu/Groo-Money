@@ -44,12 +44,12 @@ struct GroceryView: View {
                 }
             }
             dayStrip
-            HStack(spacing: 10) {
+            HStack(spacing: Gap.small) {
                 TextField("Quick add, e.g. Bread", text: $quickName, prompt: Text("Quick add, e.g. Bread").foregroundStyle(Ink.muted))
                     .submitLabel(.done).onSubmit(quickAdd)
-                    .padding(.horizontal, 14).frame(minHeight: 46)
-                    .background(Ink.card, in: RoundedRectangle(cornerRadius: 16))
-                    .overlay { RoundedRectangle(cornerRadius: 16).strokeBorder(Ink.line).allowsHitTesting(false) }
+                    .padding(.horizontal, Gap.card).frame(minHeight: 46)
+                    .background(Ink.card, in: RoundedRectangle(cornerRadius: Round.control))
+                    .overlay { RoundedRectangle(cornerRadius: Round.control).strokeBorder(Ink.line).allowsHitTesting(false) }
                 Button(action: quickAdd) { AddGlyph(size: 46) }
                     .buttonStyle(.plain).disabled(quickName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     .accessibilityLabel("Add item")
@@ -57,7 +57,7 @@ struct GroceryView: View {
             let done = groceries.filter { $0.checked || $0.purchasedAt != nil }.count
             VStack(alignment: .leading, spacing: 12) {
                 HStack(spacing: 12) {
-                    VStack(alignment: .leading, spacing: 2) {
+                    VStack(alignment: .leading, spacing: Gap.line) {
                         Text("Planned total").font(.subheadline.weight(.medium)).foregroundStyle(Tone.soft)
                         MoneyText(amount: estimate).font(.title.bold()).tracking(-0.7).lineLimit(1).minimumScaleFactor(0.6)
                         Text("\(done) of \(groceries.count) checked off").font(.subheadline).foregroundStyle(Tone.soft)
@@ -70,7 +70,7 @@ struct GroceryView: View {
                 Button { importingReceipt = true } label: {
                     Label("Upload receipt", systemImage: "receipt").font(.subheadline.weight(.semibold)).frame(minHeight: 44).contentShape(Rectangle())
                 }.buttonStyle(.plain).disabled(Calendar.current.startOfDay(for: selectedDate) > Date())
-            }.foregroundStyle(Tone.ink).padding(.horizontal, 16).padding(.top, 14).padding(.bottom, 8)
+            }.foregroundStyle(Tone.ink).padding(.horizontal, Gap.card).padding(.top, Gap.card).padding(.bottom, Gap.small)
                 .frame(maxWidth: .infinity, alignment: .leading).toneCard(Tone.grocery)
             if groceries.isEmpty {
                 EmptyNote(symbol: "basket", title: "Nothing planned for this day.", message: "Add an item, scan a shelf label or dictate a shopping plan.")
@@ -113,7 +113,7 @@ struct GroceryView: View {
                     }.foregroundStyle(offset == 0 ? Tone.ink : Ink.heading)
                         .lineLimit(1).minimumScaleFactor(0.5)
                         .frame(maxWidth: .infinity, minHeight: 56)
-                        .background(offset == 0 ? Tone.grocery : .clear, in: RoundedRectangle(cornerRadius: 14))
+                        .background(offset == 0 ? Tone.grocery : .clear, in: RoundedRectangle(cornerRadius: Round.inner))
                         .contentShape(Rectangle())
                 }.buttonStyle(.plain).accessibilityValue("\(count) items")
                     .accessibilityAddTraits(offset == 0 ? .isSelected : [])
@@ -146,7 +146,7 @@ struct GroceryView: View {
             Button { item = grocery } label: {
                 HStack(spacing: 12) {
                     if !grocery.canToggleChecklist { CategoryIcon(symbol: symbol) }
-                    VStack(alignment: .leading, spacing: 4) {
+                    VStack(alignment: .leading, spacing: Gap.line) {
                         HStack { Text(grocery.name).font(.headline); AssistantBadge(origin: grocery.assistantOrigin, edited: grocery.assistantLastEdit) }
                         Text("\(grocery.quantity) × \(grocery.unit) · \(status)").font(.subheadline).foregroundStyle(Ink.muted)
                         if grocery.bankPurchaseID != nil { Label("Transaction linked", systemImage: "link").font(.caption).foregroundStyle(Ink.accent) }
@@ -157,8 +157,8 @@ struct GroceryView: View {
                     if let expense = store.ledger.expenses.first(where: { $0.id == grocery.expenseID }) { Text(Money.format(expense.amount)).monospacedDigit() }
                     else if let price = grocery.estimatedUnitPrice { Text(Money.format(price * Int64(grocery.quantity))).monospacedDigit() }
                     Image(systemName: "chevron.right").font(.caption).foregroundStyle(Ink.muted)
-                }.frame(minHeight: 56).padding(.vertical, 4)
-                    .padding(.leading, grocery.canToggleChecklist ? 12 : 0).contentShape(Rectangle())
+                }.frame(minHeight: 44).padding(.vertical, Gap.row)
+                    .padding(.leading, grocery.canToggleChecklist ? Gap.item : 0).contentShape(Rectangle())
             }.buttonStyle(.plain)
         }
     }

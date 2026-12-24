@@ -18,7 +18,7 @@ struct BudgetFundingSummary: View {
     @Environment(LedgerStore.self) private var store
     var showBudgetCapacity = true
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: Gap.item) {
             Text("Money available").font(.headline)
             if !showBudgetCapacity { Text("Current account balances").font(.caption).foregroundStyle(Ink.muted) }
             let accounts = store.ledger.activeAccounts
@@ -183,8 +183,8 @@ struct MonthlyPaymentsReview: View {
                 if entries.isEmpty { Text("No posted purchases in this month.") }
                 ForEach(entries) { entry in
                     Button { open(entry) } label: {
-                        HStack(alignment: .top, spacing: 12) {
-                            VStack(alignment: .leading, spacing: 5) {
+                        HStack(alignment: .top, spacing: Gap.item) {
+                            VStack(alignment: .leading, spacing: Gap.line) {
                                 Text(entry.merchant).font(.headline)
                                 AssistantBadge(origin: entry.assistantOrigin, edited: entry.assistantLastEdit)
                                 Text(entry.date.formatted(.dateTime.day().month(.wide).year())).font(.caption).foregroundStyle(Ink.muted)
@@ -195,7 +195,7 @@ struct MonthlyPaymentsReview: View {
                                 else { Text("Choose an envelope").font(.caption).foregroundStyle(Ink.warning) }
                             }
                             Spacer(minLength: 8); Text(Money.format(entry.amount)).monospacedDigit(); Image(systemName: "chevron.right").font(.caption)
-                        }.foregroundStyle(Ink.green).padding(.vertical, 5)
+                        }.foregroundStyle(Ink.green).padding(.vertical, Gap.row)
                     }.accessibilityIdentifier("review-payment-" + entry.id)
                 }
             }.paperListRows()

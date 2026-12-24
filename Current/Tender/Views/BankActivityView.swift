@@ -8,11 +8,11 @@ struct BankActivityRow: View {
     let transaction: BankTransaction
     var showsIcon = true
     var body: some View {
-        HStack(alignment: .top, spacing: 12) {
+        HStack(alignment: .top, spacing: Gap.item) {
             if showsIcon {
                 MerchantBadge(name: transaction.merchant, logoURL: transaction.logoURL ?? store.merchantLogoURL(for: transaction.merchant))
             }
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: Gap.line) {
                 HStack(spacing: 5) {
                     Text(transaction.merchant).font(.subheadline.weight(.semibold))
                     let expense = store.ledger.expenses.first { $0.bankTransactionID == transaction.id }
@@ -23,8 +23,8 @@ struct BankActivityRow: View {
                 if store.ledger.expenses.contains(where: { $0.bankTransactionID == transaction.id }) { Label("Matched to expense", systemImage: "checkmark.circle").font(.caption) }
             }
             Spacer()
-            Text(transaction.currency == "USD" ? Money.format(transaction.amountCents) : "\(transaction.amountCents) minor units · \(transaction.currency ?? "unknown currency")").font(.subheadline).monospacedDigit()
-        }.frame(minHeight: 48).contentShape(Rectangle())
+            Text(transaction.currency == "USD" ? Money.format(transaction.amountCents) : "\(transaction.amountCents) minor units · \(transaction.currency ?? "unknown currency")").font(.subheadline.weight(.semibold)).monospacedDigit()
+        }.padding(.vertical, Gap.row).frame(minHeight: 44).contentShape(Rectangle())
     }
 }
 struct AccountActivityRow: View {

@@ -266,8 +266,8 @@ struct OverviewView: View {
 
     private var homeContent: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 20) { homeSections }
-                .padding(.horizontal, 16).padding(.top, 10).padding(.bottom, dockHeight + 28)
+            VStack(alignment: .leading, spacing: Gap.section) { homeSections }
+                .padding(.horizontal, Gap.card).padding(.top, 10).padding(.bottom, dockHeight + 28)
                 .frame(maxWidth: 700).frame(maxWidth: .infinity)
                 .background { HomeSky(horizon: horizon + Self.skyOverlap).padding(.top, -Self.skyOverlap).ignoresSafeArea(.container, edges: .horizontal) }
                 .coordinateSpace(.named("home-page"))
@@ -303,19 +303,19 @@ struct OverviewView: View {
                     }.accessibilityLabel("Dismiss")
                 }.buttonStyle(.plain).foregroundStyle(Ink.heading).raisedPill(Capsule())
             }
-            Text("ACCOUNTS").font(.footnote.weight(.semibold)).tracking(1.1).foregroundStyle(SkyInk.muted).padding(.bottom, -8)
+            Text("ACCOUNTS").font(.footnote.weight(.semibold)).tracking(1).foregroundStyle(SkyInk.muted).padding(.bottom, -8)
             if ledger.isDemo { Label("Sample ledger · not connected to a bank", systemImage: "sparkle").font(.caption).foregroundStyle(SkyInk.muted)
                 .padding(.horizontal, 10).padding(.vertical, 5).background(Ink.paper.opacity(0.65), in: Capsule()) }
-            if store.accountAuth?.sessionExpired == true { SignInExpiredNotice().padding(14).background(Ink.card, in: RoundedRectangle(cornerRadius: 14)) }
+            if store.accountAuth?.sessionExpired == true { SignInExpiredNotice().padding(Gap.card).background(Ink.card, in: RoundedRectangle(cornerRadius: Round.card)) }
             else if store.cloudState.enabled, let message = store.cloudMessage {
                 Label(message, systemImage: "icloud.slash").font(.footnote.weight(.medium)).foregroundStyle(Ink.warning)
-                    .padding(.horizontal, 12).padding(.vertical, 9).background(Ink.card, in: RoundedRectangle(cornerRadius: 14))
+                    .padding(Gap.card).background(Ink.card, in: RoundedRectangle(cornerRadius: Round.card))
             }
             if store.remindersAreSilent {
-                VStack(alignment: .leading, spacing: 4) {
+                VStack(alignment: .leading, spacing: Gap.line) {
                     Label("Your reminders can’t reach you yet", systemImage: "bell.slash").font(.subheadline.weight(.semibold))
                     NotificationsOffNote().buttonStyle(.plain).font(.subheadline.weight(.semibold)).frame(minHeight: 44)
-                }.padding(14).frame(maxWidth: .infinity, alignment: .leading).background(Ink.card, in: RoundedRectangle(cornerRadius: 14))
+                }.padding(Gap.card).frame(maxWidth: .infinity, alignment: .leading).background(Ink.card, in: RoundedRectangle(cornerRadius: Round.card))
                     .accessibilityElement(children: .contain).accessibilityIdentifier("reminders-silent")
             }
             if ledger.activeAccounts.isEmpty {
@@ -356,7 +356,7 @@ struct OverviewView: View {
                                 HStack(spacing: 12) {
                                     AccountActivityRow(entry: transaction)
                                     Image(systemName: "chevron.right").font(.caption).foregroundStyle(Ink.muted)
-                                }.padding(.vertical, 6).contentShape(Rectangle())
+                                }.contentShape(Rectangle())
                             }.buttonStyle(.plain)
                         }
                     }
@@ -375,15 +375,15 @@ struct OverviewView: View {
                         Text("No possible subscriptions found yet.").font(.subheadline).foregroundStyle(Ink.muted)
                     }
                     PaperRows(items: suggestions) { suggestion in
-                        HStack(spacing: 14) {
+                        HStack(spacing: Gap.item) {
                             MerchantBadge(name: suggestion.merchant, logoURL: suggestion.logoURL)
-                            VStack(alignment: .leading, spacing: 4) {
+                            VStack(alignment: .leading, spacing: Gap.line) {
                                 Text(suggestion.merchant).font(.subheadline.weight(.semibold))
                                 Text("\(suggestion.cycle.rawValue) · \(suggestion.occurrences) similar charges").font(.caption).foregroundStyle(Ink.muted)
                             }
                             Spacer()
-                            Text(Money.format(suggestion.amount)).font(.subheadline)
-                        }.frame(minHeight: 48)
+                            Text(Money.format(suggestion.amount)).font(.subheadline.weight(.semibold)).monospacedDigit()
+                        }.padding(.vertical, Gap.row).frame(minHeight: 44)
                     }
                     Text("Based on repeated charges. These are suggestions to review.").font(.caption).foregroundStyle(Ink.muted)
                     PaperDivider()
@@ -519,7 +519,7 @@ private struct HomeProgress: View {
                         Image(systemName: symbol).font(.system(size: 11, weight: .medium)).foregroundStyle(Tone.ink)
                     }.frame(width: 30, height: 30).accessibilityHidden(true)
                 }
-            }.padding(.leading, 13).padding(.trailing, 11).frame(maxWidth: .infinity, minHeight: 58, maxHeight: .infinity)
+            }.padding(.horizontal, Gap.item).frame(maxWidth: .infinity, minHeight: 58, maxHeight: .infinity)
                 .toneCard(color).contentShape(Rectangle())
         }.buttonStyle(.plain).accessibilityLabel(title).accessibilityValue(value)
     }
@@ -543,14 +543,14 @@ private struct ExploreTenderView: View {
             }.paperListRows()
             Section(caps: "Tips") {
                 NavigationLink { BudgetView() } label: {
-                    VStack(alignment: .leading, spacing: 4) {
+                    VStack(alignment: .leading, spacing: Gap.line) {
                         Label("Plan with envelopes", systemImage: "chart.pie")
                         Text("Give each spending category a share of your monthly budget.")
                             .font(.footnote).foregroundStyle(Ink.muted)
                     }
                 }
                 NavigationLink { BankActivityView() } label: {
-                    VStack(alignment: .leading, spacing: 4) {
+                    VStack(alignment: .leading, spacing: Gap.line) {
                         Label("Review bank transactions", systemImage: "list.bullet.rectangle")
                         Text("Assign purchases to envelopes to see what’s left to spend.")
                             .font(.footnote).foregroundStyle(Ink.muted)
@@ -674,7 +674,7 @@ private struct WalletView: View {
     }
     private var walletControls: some View {
         ZStack(alignment: .topLeading) {
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: Gap.line) {
                 Text("TOTAL BALANCE").font(.caption2.weight(.semibold)).tracking(1.4)
                 Text(Money.format(total)).font(.title.bold().monospacedDigit()).tracking(-0.7).lineLimit(1).minimumScaleFactor(0.55)
             }.frame(maxWidth: max(0, width - 44 - 124), alignment: .leading)

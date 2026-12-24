@@ -255,7 +255,7 @@ struct ToneRing<Center: View>: View {
 
 extension View {
     /// A colored summary card with a soft lit edge.
-    func toneCard(_ color: Color, radius: CGFloat = 20) -> some View {
+    func toneCard(_ color: Color, radius: CGFloat = Round.card) -> some View {
         background {
             RoundedRectangle(cornerRadius: radius).fill(color)
                 .shadow(color: Tone.shade, radius: 9, y: 6)
@@ -305,7 +305,7 @@ struct PaperSegments<Value: Hashable>: View {
                         }.contentShape(Rectangle())
                 }.buttonStyle(.plain)
             }
-        }.padding(3).background(Ink.periodControl, in: RoundedRectangle(cornerRadius: 16))
+        }.padding(3).background(Ink.periodControl, in: RoundedRectangle(cornerRadius: Round.control))
             .accessibilityRepresentation {
                 Picker(title, selection: $selection) { ForEach(options, id: \.0) { value, name in Text(name).tag(value) } }
                     .pickerStyle(.segmented)
@@ -318,7 +318,7 @@ struct SettingsIconStyle: LabelStyle {
     let tile: UInt32
     @ScaledMetric(relativeTo: .body) private var size = 30.0
     func makeBody(configuration: Configuration) -> some View {
-        HStack(spacing: 14) {
+        HStack(spacing: Gap.item) {
             configuration.icon.font(.system(size: size * 0.5, weight: .medium)).foregroundStyle(.white)
                 .frame(width: size, height: size)
                 .background(Color(fixed: tile), in: RoundedRectangle(cornerRadius: size * 0.28))

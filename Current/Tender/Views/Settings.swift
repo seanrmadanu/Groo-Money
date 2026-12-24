@@ -335,7 +335,7 @@ struct PrivacySettingsView: View {
     }
     private func removalRow(_ choice: Removal, _ detail: String) -> some View {
         Button(role: .destructive) { removal = choice; confirm = true } label: {
-            VStack(alignment: .leading, spacing: 3) {
+            VStack(alignment: .leading, spacing: Gap.line) {
                 Text(choice.title).foregroundStyle(Ink.danger)
                 Text(detail).font(.footnote).foregroundStyle(Ink.muted)
             }.frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).multilineTextAlignment(.leading)

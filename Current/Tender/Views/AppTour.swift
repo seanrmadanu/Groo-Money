@@ -90,7 +90,7 @@ struct AppTourOverlay: View {
                     card(stop)
                     ScrollView { card(stop) }.scrollBounceBehavior(.basedOnSize)
                 }
-                .frame(maxWidth: 520).padding(.horizontal, 16).padding(.top, 12).padding(.bottom, dockHeight + 12)
+                .frame(maxWidth: 520).padding(.horizontal, Gap.card).padding(.top, Gap.item).padding(.bottom, dockHeight + 12)
             }
             .accessibilityElement(children: .contain).accessibilityAddTraits(.isModal)
             .accessibilityAction(.escape) { tour.end() }
@@ -100,7 +100,7 @@ struct AppTourOverlay: View {
     }
 
     private func card(_ stop: AppTour.Stop) -> some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: Gap.item) {
             HStack {
                 Image(systemName: stop.symbol).font(.title3.weight(.semibold)).foregroundStyle(Tone.ink)
                     .frame(width: 44, height: 44).background(Tone.home, in: Circle()).accessibilityHidden(true)
@@ -110,7 +110,7 @@ struct AppTourOverlay: View {
                         .frame(minWidth: 44, minHeight: 44).accessibilityLabel("Skip tour").accessibilityIdentifier("tour-skip")
                 }
             }
-            VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: Gap.small) {
                 Text(stop.title).font(.title3.weight(.bold)).foregroundStyle(Ink.heading)
                     .accessibilityAddTraits(.isHeader).accessibilityFocused($titleFocused).accessibilityIdentifier("tour-title")
                 Text(stop.text).font(.body).foregroundStyle(Ink.green)
@@ -118,9 +118,9 @@ struct AppTourOverlay: View {
             progress(stop)
             buttons(stop)
         }
-        .buttonStyle(.plain).padding(18).frame(maxWidth: .infinity, alignment: .leading)
-        .background(Ink.card, in: RoundedRectangle(cornerRadius: 24))
-        .overlay { RoundedRectangle(cornerRadius: 24).strokeBorder(Ink.rule).allowsHitTesting(false) }
+        .buttonStyle(.plain).padding(Gap.card).frame(maxWidth: .infinity, alignment: .leading)
+        .background(Ink.card, in: RoundedRectangle(cornerRadius: Round.card))
+        .overlay { RoundedRectangle(cornerRadius: Round.card).strokeBorder(Ink.rule).allowsHitTesting(false) }
         .shadow(color: Tone.shade, radius: 16, y: 8)
     }
 
@@ -144,7 +144,7 @@ struct AppTourOverlay: View {
                 }.disabled(asking).accessibilityIdentifier("tour-done")
             }
         } else {
-            HStack(spacing: 10) {
+            HStack(spacing: Gap.item) {
                 if stop != .home {
                     Button { tour.back() } label: {
                         Text("Back").font(.headline).foregroundStyle(Ink.heading).padding(.horizontal, 20).frame(minHeight: 50)

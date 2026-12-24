@@ -21,7 +21,7 @@ struct WelcomeLoginView: View {
                         .font(.body).foregroundStyle(Ink.muted)
                 }
                 PaperCard {
-                    VStack(spacing: 14) {
+                    VStack(spacing: Gap.item) {
                         Button { emailForm = true } label: {
                             Label("Continue with email", systemImage: "envelope")
                                 .frame(maxWidth: .infinity, minHeight: 52)
@@ -41,17 +41,17 @@ struct WelcomeLoginView: View {
                             .frame(maxWidth: .infinity, minHeight: 54)
                             .background(
                                 Color(red: 19.0 / 255, green: 19.0 / 255, blue: 20.0 / 255),
-                                in: RoundedRectangle(cornerRadius: 18)
+                                in: RoundedRectangle(cornerRadius: Round.control)
                             )
                             .overlay {
-                                RoundedRectangle(cornerRadius: 18)
+                                RoundedRectangle(cornerRadius: Round.control)
                                     .strokeBorder(Color(red: 142.0 / 255, green: 145.0 / 255, blue: 143.0 / 255))
                             }
                         }.buttonStyle(.plain)
                         // Apple and phone sign-in aren't offered until they work.
                     }
                 }
-                VStack(alignment: .leading, spacing: 10) {
+                VStack(alignment: .leading, spacing: Gap.item) {
                     if auth.busy { ProgressView("Signing in…") }
                     if !emailForm { SignInMessage() }
                     Text("Connecting Gmail for subscription notices is a separate, optional step.")
