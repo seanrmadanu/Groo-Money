@@ -308,6 +308,13 @@ final class TenderUITests: XCTestCase {
         nova.tap(); waitForNova("Off")
         XCTAssertTrue(dock.buttons["Home"].isSelected)
     }
+    func testNovaTurnsItselfOffWhenNobodySpeaks() {
+        app.terminate(); app.launchArguments = ["--ui-testing", "--nova-silence-test"]; app.launch()
+        XCTAssertTrue(nova.waitForExistence(timeout: 15))
+        nova.tap()
+        XCTAssertTrue(app.staticTexts["I didn’t hear a request. Tap Nova to try again."].waitForExistence(timeout: 10))
+        waitForNova("Off")
+    }
     func testSwipingUpOnNovaOpensChatAndClosingRestoresNova() {
         tap(dock.buttons["Budgets"])
         swipeNova(up: 70)
@@ -659,14 +666,20 @@ final class TenderUITests: XCTestCase {
         let allow = XCUIApplication(bundleIdentifier: "com.apple.springboard").buttons["Allow"]
         if allow.waitForExistence(timeout: 3) { allow.tap() }
         XCTAssertTrue(app.buttons["ai-keep-online"].waitForExistence(timeout: 5))
-        tap(app.buttons["ai-check-pending-reminders"])
-        XCTAssertTrue(app.staticTexts["1 scheduled test reminders"].waitForExistence(timeout: 5))
+        waitForPendingReminders(1)
         tap(app.buttons["ai-keep-online"])
         saveScreen("Choose which budget to keep")
         app.buttons.matching(identifier: "ai-confirm-keep").firstMatch.tap()
         XCTAssertTrue(app.buttons["ai-keep-online"].waitForNonExistence(timeout: 8))
-        tap(app.buttons["ai-check-pending-reminders"])
-        XCTAssertTrue(app.staticTexts["0 scheduled test reminders"].waitForExistence(timeout: 5))
+        waitForPendingReminders(0)
+    }
+    /// The count is read once per tap, and iOS updates its list in the background.
+    private func waitForPendingReminders(_ count: Int, file: StaticString = #filePath, line: UInt = #line) {
+        for _ in 0..<5 {
+            tap(app.buttons["ai-check-pending-reminders"], file: file, line: line)
+            if app.staticTexts["\(count) scheduled test reminders"].waitForExistence(timeout: 2) { return }
+        }
+        XCTFail("Expected \(count) pending, saw \(app.staticTexts["ai-pending-count"].label)", file: file, line: line)
     }
     func testExpensePaidFromOpensOfflineAccountNotice() {
         tap(app.buttons["Record Purchase"])
@@ -885,6 +898,31 @@ final class TenderUITests: XCTestCase {
         }
         restart(); accounts()
         XCTAssertTrue(app.buttons["account-Keep me"].waitForExistence(timeout: 5))
+    }
+    func testNewPersonSeesTheTourOnceAndCanReplayIt() {
+        app.terminate(); app.launchArguments = ["--ui-testing", "--app-tour-test"]; app.launch()
+        let title = app.staticTexts["tour-title"]
+        XCTAssertTrue(title.waitForExistence(timeout: 15))
+        for step in ["Welcome to Groo Money", "Plan with envelopes", "Know the price before you pay", "See where it went", "Ask Nova", "Connect your accounts"] {
+            expectation(for: NSPredicate(format: "label == %@", step), evaluatedWith: title); waitForExpectations(timeout: 5)
+            saveScreen("Tour: " + step)
+            app.buttons["tour-next"].tap()
+        }
+        expectation(for: NSPredicate(format: "label == %@", "Get a heads-up before bills"), evaluatedWith: title); waitForExpectations(timeout: 5)
+        saveScreen("Tour: reminders")
+        app.buttons["tour-done"].tap()
+        XCTAssertTrue(title.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Record Purchase"].isHittable)
+
+        openSettings()
+        tap(app.buttons["start-app-tour"])
+        XCTAssertTrue(title.waitForExistence(timeout: 5))
+        app.buttons["tour-skip"].tap()
+        XCTAssertTrue(title.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Record Purchase"].isHittable, "Leaving the tour returns Home")
+    }
+    func testTheTourStaysAwayWhenNobodyIsNew() {
+        XCTAssertFalse(app.staticTexts["tour-title"].waitForExistence(timeout: 2))
     }
     func testSettingsPreviewsAndDismissesLoadingScreen() {
         openSettings()
@@ -1369,8 +1407,10 @@ final class TenderUITests: XCTestCase {
         app.pickerWheels.firstMatch.adjust(toPickerWheelValue: "2")
         tap(app.buttons["Category, Choose an envelope"])
         tap(app.collectionViews.buttons["Food & coffee"])
-        XCTAssertTrue(app.staticTexts["Cash after purchase & bills, $95.00"].exists)
+        XCTAssertTrue(app.staticTexts["Cash after purchase & bills, $95.00"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
         tap(app.buttons["shopping-add-cart"])
+        XCTAssertTrue(app.staticTexts["shopping-cart-confirmation"].waitForExistence(timeout: 5), "Add to Cart missed the tap")
         tap(app.buttons["shopping-record-purchase"])
         XCTAssertEqual(app.textFields["Amount (USD)"].value as? String, "5.00")
         tap(app.navigationBars.buttons["Save"])
@@ -1383,6 +1423,22 @@ final class TenderUITests: XCTestCase {
         XCTAssertTrue(donut.staticTexts["2 × each · Purchased"].exists)
         accounts(); tap(app.buttons["account-Checking"])
         XCTAssertTrue(app.staticTexts["Available balance, $95.00"].exists)
+    }
+    func testAddToCartWorksWithTheNumberKeyboardOpen() {
+        accounts(); addAccount("Checking", "100.00")
+        dock.buttons["Home"].tap(); openShoppingFromQuickAccess()
+        tap(app.buttons["Category, Choose an envelope"])
+        tap(app.collectionViews.buttons["Food & coffee"])
+        // The price comes last, so the keyboard is still open below the budget check.
+        enter("shopping-unit-price", "2.50")
+        XCTAssertTrue(app.keyboards.firstMatch.exists)
+        tap(app.buttons["shopping-hide-keyboard"])
+        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
+        tap(app.textFields["shopping-unit-price"])
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
+        saveScreen("Shopping with the number keyboard open")
+        tap(app.buttons["shopping-add-cart"])
+        XCTAssertTrue(app.staticTexts["shopping-cart-confirmation"].waitForExistence(timeout: 5), "Add to Cart missed the tap")
     }
     func testTypedShoppingPlanPrefillsAndStaysReviewable() {
         dock.buttons["Groceries"].tap(); tap(app.buttons["Add grocery item"])
@@ -1733,9 +1789,28 @@ final class TenderUITests: XCTestCase {
         nothingIsCutOff("Home started in landscape"); saveScreen("Home started in landscape")
         turn(.portrait); homeFitsTheScreen("after starting in landscape"); nothingIsCutOff("Home after starting in landscape")
     }
+    func testHomeCardsTakeTurnsAndWaitAfterASwipe() {
+        app.terminate(); app.launchArguments = ["--ui-testing", "--sample-ledger", "--moving-cards"]; app.launch()
+        let glance = app.scrollViews["home-glance"], bill = app.buttons["home-next-bill"]
+        XCTAssertTrue(glance.waitForExistence(timeout: 10))
+        func billShows(within seconds: TimeInterval) -> Bool {
+            let end = Date().addingTimeInterval(seconds)
+            while Date() < end {
+                if bill.exists, abs(bill.frame.minX - glance.frame.minX) < 2 { return true }
+                Thread.sleep(forTimeInterval: 0.3)
+            }
+            return false
+        }
+        XCTAssertTrue(billShows(within: 15), "The next card should come by itself.")
+        glance.swipeRight()
+        Thread.sleep(forTimeInterval: 1)
+        XCTAssertFalse(billShows(within: 9), "A swipe should hold the card it chose.")
+        XCTAssertTrue(billShows(within: 15), "The cards should start again after the wait.")
+        tap(bill); XCTAssertTrue(app.navigationBars["Subscriptions"].waitForExistence(timeout: 5))
+    }
     func testHomeCardStaysInPlaceAfterTurningThePhone() {
         openSample()
-        let glance = app.scrollViews["home-glance"], card = app.buttons["home-safe-to-spend"]
+        let glance = app.scrollViews["home-glance"], card = app.buttons["home-next-bill"]
         glance.swipeLeft(); XCTAssertTrue(card.waitForExistence(timeout: 5))
         for side in [UIDeviceOrientation.landscapeLeft, .landscapeRight] {
             turn(side); XCTAssertEqual(card.frame.minX, glance.frame.minX, accuracy: 2, "landscape")
@@ -1745,22 +1820,21 @@ final class TenderUITests: XCTestCase {
         saveScreen("Home card after turning")
     }
     func testHomeCardsStartOverForTheNextAccount() {
-        func cards() -> (city: String, spend: String) {
+        func cards() -> (city: String, bill: String) {
             let glance = app.scrollViews["home-glance"]
             XCTAssertTrue(glance.waitForExistence(timeout: 5))
             let city = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Test City")).firstMatch
             glance.swipeLeft(); XCTAssertTrue(city.waitForExistence(timeout: 5))
-            let spend = app.buttons["home-safe-to-spend"]
-            glance.swipeLeft(); XCTAssertTrue(spend.waitForExistence(timeout: 5))
-            return (city.label, spend.label)
+            let bill = app.buttons["home-next-bill"]
+            glance.swipeLeft(); XCTAssertTrue(bill.waitForExistence(timeout: 5))
+            return (city.label, bill.label)
         }
-        openTestAccounts("--test-accounts-reset"); signIn("Avery")
+        openTestAccounts("--test-accounts-reset", "--still-cards"); signIn("Avery")
         let avery = cards()
-        XCTAssertTrue(avery.city.contains("Test City 1"), avery.city); XCTAssertTrue(avery.spend.contains("$"), avery.spend)
+        XCTAssertTrue(avery.city.contains("Test City 1"), avery.city); XCTAssertTrue(avery.bill.contains("$45.00"), avery.bill)
         signOut(); XCTAssertTrue(welcome.waitForExistence(timeout: 5)); signIn("Jordan")
         XCTAssertTrue(app.scrollViews["home-glance"].staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Jordan")).firstMatch.waitForExistence(timeout: 5), "The cards start again at the greeting.")
         let jordan = cards()
-        XCTAssertTrue(jordan.city.contains("Test City 2"), jordan.city); XCTAssertTrue(jordan.spend.contains("$"), jordan.spend)
-        XCTAssertNotEqual(jordan.spend, avery.spend)
+        XCTAssertTrue(jordan.city.contains("Test City 2"), jordan.city); XCTAssertTrue(jordan.bill.contains("$9.99"), jordan.bill)
     }
 }

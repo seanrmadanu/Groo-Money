@@ -440,13 +440,12 @@ public struct Ledger: Codable, Equatable, Sendable {
     public func remaining(_ category: BudgetCategory, at date: Date = Date()) -> Int64 {
         budgetPlan(at: date).allocation(for: category.id) - envelopeSpent(category: category.id, in: month(at: date, calendar: MonthlyBudgetPlan.calendar))
     }
-    /// Bills due before `limit`, or in the next 30 days when no limit is given.
-    public func upcomingReserve(at date: Date = Date(), calendar: Calendar = .current, until limit: Date? = nil) -> Int64 {
-        let end = limit ?? calendar.date(byAdding: .day, value: 30, to: calendar.startOfDay(for: date))!
+    public func upcomingReserve(at date: Date = Date(), calendar: Calendar = .current) -> Int64 {
+        let end = calendar.date(byAdding: .day, value: 30, to: calendar.startOfDay(for: date))!
         return activeRecurring.reduce(0) { total, bill in
             var due = bill.nextDue
             var reserve: Int64 = 0
-            // Include overdue bills once, and every occurrence before the end.
+            // Include overdue bills once, and every occurrence in the next 30 days.
             if due < calendar.startOfDay(for: date) {
                 reserve += bill.amount
                 // One overdue liability, then advance on its original cadence.

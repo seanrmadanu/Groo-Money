@@ -18,7 +18,7 @@ struct BankConnectionView: View {
     private var inAppEnabled: Bool { Bundle.main.object(forInfoDictionaryKey: "TenderInAppBankLogin") as? Bool == true }
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 24) {
+            VStack(alignment: .leading, spacing: Gap.section) {
                 Image(systemName: "building.columns").font(.largeTitle).foregroundStyle(Ink.green)
                 Text(itemID == nil ? "Import your bank account" : "Reconnect your bank").font(.system(.title, design: .serif))
                 Text("Securely sign in through Plaid. \(AppName.text) imports your accounts and keeps balances and bank activity updated automatically.")
@@ -131,7 +131,7 @@ struct BankSyncStatusView: View {
     private var warning: Color { onSea ? OnSea.warning : Ink.warning }
     var body: some View {
         if store.hasBankAccounts || store.hasPendingBankImport || store.bankMessage != nil {
-            VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: Gap.item) {
                 if store.bankIsOffline {
                     Label("You’re offline. Bank information may be outdated.", systemImage: "wifi.slash")
                         .foregroundStyle(warning).accessibilityIdentifier("bank-offline-warning")

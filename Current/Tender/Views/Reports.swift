@@ -60,15 +60,15 @@ struct ReportView: View {
                 PaperRows(items: store.ledger.categories.filter { summary.categories[$0.id] != nil }.sorted { (summary.categories[$0.id] ?? 0) > (summary.categories[$1.id] ?? 0) }) { category in
                     let value = summary.categories[category.id] ?? 0
                     NavigationLink { CategoryReviewView(scope: .envelope(category.id), interval: interval) } label: {
-                        HStack(spacing: 12) {
+                        HStack(spacing: Gap.item) {
                             CategoryIcon(symbol: category.symbol, tinted: true)
-                            VStack(alignment: .leading, spacing: 6) {
+                            VStack(alignment: .leading, spacing: Gap.small) {
                                 Text(category.name).font(.subheadline)
                                 ProgressView(value: Double(value), total: Double(max(1, summary.envelopeTotal - summary.unassigned))).tint(CategoryTile.color(category.symbol))
                             }
                             Spacer()
                             Text(Money.format(value)).font(.subheadline.weight(.semibold)).monospacedDigit()
-                        }.frame(minHeight: 44).padding(.vertical, 6).contentShape(Rectangle())
+                        }.frame(minHeight: 44).padding(.vertical, Gap.row).contentShape(Rectangle())
                     }.buttonStyle(.plain)
                 }
             } }

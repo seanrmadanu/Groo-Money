@@ -25,7 +25,7 @@ struct AIConnectionsView: View {
                 Button("Add synthetic app changes") { Task { try? AIConnectionsFixture.addAppChanges(); await store.synchronizeCloud() } }.accessibilityIdentifier("ai-fixture-app-settings")
                 if ProcessInfo.processInfo.arguments.contains("--ai-reminder-test") {
                     Button("Seed reminder conflict") { Task { do { try await AIConnectionsFixture.seedReminderConflict(store: store) } catch { store.error = error.localizedDescription } } }.accessibilityIdentifier("ai-fixture-reminder-conflict")
-                    Button("Check pending test reminders") { Task { fixturePendingCount = await UNUserNotificationCenter.current().pendingNotificationRequests().filter { $0.identifier == "ai-conflict-fixture" }.count } }.accessibilityIdentifier("ai-check-pending-reminders")
+                    Button("Check pending test reminders") { Task { fixturePendingCount = await AIConnectionsFixture.pendingReminders() } }.accessibilityIdentifier("ai-check-pending-reminders")
                     Text("\(fixturePendingCount) scheduled test reminders").accessibilityIdentifier("ai-pending-count")
                 }
             }
@@ -109,7 +109,7 @@ struct AIConnectionsView: View {
         let connection = connections.last { $0.provider == provider }
         HStack(spacing: 12) {
             AssistantMark(provider: provider, size: 30)
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: Gap.line) {
                 Text(provider.name).font(.headline)
                 if let status = status(connection, provider) { Text(status).font(.footnote).foregroundStyle(Ink.muted) }
             }
@@ -132,7 +132,7 @@ struct AIConnectionsView: View {
                 Button("Connect") { sheet = .setup(provider) }.buttonStyle(.borderless).fontWeight(.semibold).disabled(!store.canConnectAI)
                     .accessibilityLabel("Connect \(provider.name)").accessibilityIdentifier("ai-connect-" + provider.rawValue)
             }
-        }.padding(.vertical, 4)
+        }.padding(.vertical, Gap.row)
     }
     private func status(_ connection: AIConnection?, _ provider: AssistantProvider) -> String? {
         if let connection { return connection.expires.map { "Until \($0.formatted(.dateTime.month(.abbreviated).day()))" } }
@@ -205,7 +205,7 @@ private struct AIConflictChoice: View {
     }
     private func choice(_ title: String, _ ledger: Ledger, _ phone: Bool) -> some View {
         Button { usePhone = phone } label: {
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: Gap.line) {
                 Text(title)
                 Text("^[\(ledger.accounts.count) account](inflect: true), ^[\(ledger.expenses.count) purchase](inflect: true)").font(.footnote).foregroundStyle(Ink.muted)
             }
@@ -231,7 +231,7 @@ private struct AIStep: View {
     var picture: String
     var says: String
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: Gap.item) {
             HStack(spacing: 12) {
                 Text(String(number)).font(.headline).frame(width: 32, height: 32).background(Ink.periodControl, in: Circle()).accessibilityLabel("Step \(number)")
                 Text(title).font(.headline).foregroundStyle(Ink.heading)
@@ -328,7 +328,7 @@ private struct AICopyRow: View {
     @State private var copied = false
     var body: some View {
         HStack {
-            VStack(alignment: .leading, spacing: 2) { Text(title).font(.caption).foregroundStyle(Ink.muted); Text(value).font(.footnote).textSelection(.enabled) }
+            VStack(alignment: .leading, spacing: Gap.line) { Text(title).font(.caption).foregroundStyle(Ink.muted); Text(value).font(.footnote).textSelection(.enabled) }
             Spacer()
             Button(copied ? "Copied" : "Copy") { UIPasteboard.general.string = value; copied = true }.buttonStyle(.borderless).accessibilityLabel("Copy \(title.lowercased())")
         }
@@ -345,8 +345,8 @@ private struct AISharingPoints: View {
     }
     private func point(_ symbol: String, _ title: String, _ detail: String) -> some View {
         Label {
-            VStack(alignment: .leading, spacing: 2) { Text(title).font(.headline).foregroundStyle(Ink.heading); Text(detail).font(.subheadline).foregroundStyle(Ink.muted) }
-        } icon: { Image(systemName: symbol).foregroundStyle(Ink.accent) }.padding(.vertical, 4)
+            VStack(alignment: .leading, spacing: Gap.line) { Text(title).font(.headline).foregroundStyle(Ink.heading); Text(detail).font(.subheadline).foregroundStyle(Ink.muted) }
+        } icon: { Image(systemName: symbol).foregroundStyle(Ink.accent) }.padding(.vertical, Gap.row)
     }
 }
 
@@ -356,11 +356,11 @@ private struct AIAllowed: View {
     var close: () -> Void
     var body: some View {
         Section {
-            VStack(spacing: 14) {
+            VStack(spacing: Gap.item) {
                 Image(systemName: "checkmark.circle.fill").font(.system(size: 54)).foregroundStyle(Ink.accent).accessibilityHidden(true)
                 Text("Allowed").font(.title2.bold()).foregroundStyle(Ink.heading)
                 Text("Now go back to the \(name) page. It finishes by itself. If you see Continue, tap it.").multilineTextAlignment(.center)
-            }.frame(maxWidth: .infinity).padding(.vertical, 18).listRowSeparator(.hidden)
+            }.frame(maxWidth: .infinity).padding(.vertical, Gap.card).listRowSeparator(.hidden)
             Button("Done", action: close).buttonStyle(PrimaryButton()).padding(.vertical, 6).listRowSeparator(.hidden)
         }
         Section(caps: "Then paste this to test it") {
@@ -397,14 +397,14 @@ private struct AIComputerCodeView: View {
                 AIAllowed(name: provider.name, canChange: true) { dismiss() }
             } else if let code {
                 Section {
-                    VStack(spacing: 14) {
+                    VStack(spacing: Gap.item) {
                         Text(ranOut ? "This code has run out" : "Type this on your computer").font(.headline).foregroundStyle(Ink.heading)
                         Text(code.shown).font(.system(size: 44, weight: .semibold, design: .monospaced)).minimumScaleFactor(0.5).lineLimit(1)
                             .opacity(ranOut ? 0.35 : 1).accessibilityLabel(code.code.map(String.init).joined(separator: " ")).accessibilityIdentifier("ai-code")
                         if !ranOut, let expires = code.expires, expires > .now {
                             Text("Works once, for \(Text(timerInterval: Date.now...expires, countsDown: true))").font(.subheadline).monospacedDigit().foregroundStyle(Ink.muted)
                         }
-                    }.frame(maxWidth: .infinity).padding(.vertical, 18).listRowSeparator(.hidden)
+                    }.frame(maxWidth: .infinity).padding(.vertical, Gap.card).listRowSeparator(.hidden)
                     Label("Never share this code. Only type it on a page you opened yourself.", systemImage: "exclamationmark.triangle").font(.footnote).foregroundStyle(Ink.warning)
                     if let error { Text(error).font(.footnote).foregroundStyle(Ink.warning) }
                     Button(busy ? "Getting a Code…" : "Get a New Code") { Task { await getCode() } }.accessibilityIdentifier("ai-new-code")
@@ -417,7 +417,7 @@ private struct AIComputerCodeView: View {
                     VStack(spacing: 12) {
                         AssistantMark(provider: provider, size: 54)
                         Text("Let \(provider.name) use your budget?").font(.title2.bold()).foregroundStyle(Ink.heading).multilineTextAlignment(.center)
-                    }.frame(maxWidth: .infinity).padding(.vertical, 10).listRowSeparator(.hidden)
+                    }.frame(maxWidth: .infinity).padding(.vertical, Gap.card).listRowSeparator(.hidden)
                     AISharingPoints(canChange: true)
                 }
                 Section {
@@ -481,7 +481,7 @@ struct AIConnectionApproval: View {
                     VStack(spacing: 12) {
                         AssistantMark(provider: request.provider, size: 54)
                         Text("Let \(name) use your budget?").font(.title2.bold()).foregroundStyle(Ink.heading).multilineTextAlignment(.center)
-                    }.frame(maxWidth: .infinity).padding(.vertical, 10).listRowSeparator(.hidden)
+                    }.frame(maxWidth: .infinity).padding(.vertical, Gap.card).listRowSeparator(.hidden)
                     if !known {
                         Label("We can’t confirm who made this app. It will return you to \(request.redirectHost). Allow it only if you just started this.", systemImage: "exclamationmark.triangle").font(.footnote).foregroundStyle(Ink.warning)
                     }

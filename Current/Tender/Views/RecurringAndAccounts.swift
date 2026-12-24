@@ -37,16 +37,16 @@ struct RecurringList: View {
             SectionHeading(title: "Possible subscriptions", subtitle: "Bank and recorded purchases · review before adding")
             ForEach(suggestions) { candidate in
                 Button { suggestion = candidate } label: {
-                    HStack(spacing: 12) {
+                    HStack(spacing: Gap.item) {
                         MerchantBadge(name: candidate.merchant, logoURL: candidate.logoURL ?? store.merchantLogoURL(for: candidate.merchant))
-                        VStack(alignment: .leading) {
+                        VStack(alignment: .leading, spacing: Gap.line) {
                             Text(candidate.merchant)
                             Text("\(candidate.occurrences) similar charges · \(candidate.cycle.rawValue)\(candidate.occurrences == 2 ? " · Early hint" : "")").font(.caption)
                         }
                         Spacer()
                         Text(Money.format(candidate.amount))
                     }
-                }.frame(minHeight: 48)
+                }.frame(minHeight: 44)
                 Button("Ignore suggestion", role: .destructive) {
                     _ = store.update { ledger in
                         if ledger.ignoredSubscriptionIDs == nil { ledger.ignoredSubscriptionIDs = [] }
@@ -60,9 +60,9 @@ struct RecurringList: View {
         ForEach(store.ledger.recurring.sorted { $0.nextDue < $1.nextDue }) { bill in
             Button { edit = bill } label: {
                 PaperCard {
-                    HStack(spacing: 12) {
+                    HStack(spacing: Gap.item) {
                         MerchantBadge(name: bill.name, logoURL: store.merchantLogoURL(for: bill.name))
-                        VStack(alignment: .leading, spacing: 4) {
+                        VStack(alignment: .leading, spacing: Gap.line) {
                             HStack {
                                 Text(bill.name).font(.headline)
                                 AssistantBadge(origin: bill.assistantOrigin, edited: bill.assistantLastEdit)
@@ -163,6 +163,7 @@ struct RecurringForm: View {
                     if store.ledger.appPreferences?.remindersEnabled == false {
                         Text("\(AppName.text) reminders are off in Settings.").font(.footnote).foregroundStyle(Ink.warning)
                     }
+                    if store.notificationPermission == .denied { NotificationsOffNote() }
                 }
             }
             if existing != nil {
@@ -234,7 +235,7 @@ struct RecurringForm: View {
             let sameSchedule = existing.cycle == cycle && Calendar.current.isDate(existing.nextDue, inSameDayAs: due)
             bill.recurrenceAnchor = sameSchedule ? (existing.recurrenceAnchor ?? existing.nextDue) : due
         } else { bill.recurrenceAnchor = due }
-        if bill.remind { guard await store.enableReminders() else { return } }
+        if bill.remind { _ = await store.enableReminders() }
         if paid { bill.nextDue = bill.advanced(); bill.trialEndsAt = nil }
         let result = store.update { ledger in
             if !ledger.categories.contains(where: { $0.id == category }) {
@@ -272,7 +273,7 @@ struct AccountForm: View {
                 if !accounts.isEmpty { LabeledContent("Total available", value: Money.format(store.ledger.available)) }
                 ForEach(accounts) { account in
                     if account.isCash == true && account.bankAccountKey == nil {
-                        HStack(spacing: 12) {
+                        HStack(spacing: Gap.item) {
                             NavigationLink { AccountDetailView(accountID: account.id) } label: {
                                 AccountRowLabel(name: account.name, detail: "Cash wallet", symbol: "banknote")
                                     .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
@@ -284,15 +285,15 @@ struct AccountForm: View {
                                 .accessibilityLabel("Edit \(account.name) balance")
                                 .accessibilityValue(Money.format(account.available))
                                 .accessibilityIdentifier("cash-balance-\(account.name)")
-                        }.padding(.vertical, 4)
+                        }.padding(.vertical, Gap.row)
                     } else {
                         NavigationLink { AccountDetailView(accountID: account.id) } label: {
-                            HStack(spacing: 12) {
+                            HStack(spacing: Gap.item) {
                                 AccountRowLabel(name: account.name, detail: account.bankAccountKey == nil ? "Offline account" : "Connected through Plaid",
                                                 symbol: account.bankAccountKey == nil ? "wallet.bifold" : "building.columns")
                                 Spacer(minLength: 0)
                                 Text(Money.format(account.available)).monospacedDigit()
-                            }.padding(.vertical, 4)
+                            }.padding(.vertical, Gap.row)
                         }.accessibilityIdentifier("account-\(account.name)")
                     }
                 }
@@ -537,9 +538,9 @@ struct PossibleSubscriptionsView: View {
             let suggestions = store.ledger.possibleSubscriptions(for: account)
             if suggestions.isEmpty { Text("No possible subscriptions found yet.") }
             ForEach(suggestions) { suggestion in
-                HStack(spacing: 12) {
+                HStack(spacing: Gap.item) {
                     MerchantBadge(name: suggestion.merchant, logoURL: suggestion.logoURL ?? store.merchantLogoURL(for: suggestion.merchant))
-                    VStack(alignment: .leading, spacing: 4) {
+                    VStack(alignment: .leading, spacing: Gap.line) {
                         Text(suggestion.merchant)
                         Text("\(suggestion.cycle.rawValue) · \(suggestion.occurrences) similar charges").font(.caption).foregroundStyle(Ink.muted)
                     }
@@ -555,10 +556,10 @@ private struct AccountRowLabel: View {
     let name, detail, symbol: String
     @ScaledMetric(relativeTo: .body) private var size = 36.0
     var body: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: Gap.item) {
             Image(systemName: symbol).font(.system(size: size * 0.42)).foregroundStyle(Ink.action)
                 .frame(width: size, height: size).background(Ink.periodControl, in: RoundedRectangle(cornerRadius: size * 0.28)).accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 2) { Text(name); Text(detail).font(.caption).foregroundStyle(Ink.muted) }
+            VStack(alignment: .leading, spacing: Gap.line) { Text(name); Text(detail).font(.caption).foregroundStyle(Ink.muted) }
         }
     }
 }

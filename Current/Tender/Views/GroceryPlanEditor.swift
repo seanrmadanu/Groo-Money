@@ -32,6 +32,7 @@ struct GroceryPlanEditor: View {
                     if date.addingTimeInterval(-3600) <= Date() {
                         Text("Choose a time more than an hour ahead, or turn the reminder off.").foregroundStyle(Ink.warning)
                     }
+                    if store.notificationPermission == .denied { NotificationsOffNote() }
                 }
             }
         }.paperForm().navigationTitle("Edit Shopping Plan")
@@ -47,7 +48,7 @@ struct GroceryPlanEditor: View {
     private func save() async {
         guard valid, !saving else { return }
         saving = true; defer { saving = false }
-        if remind { guard await store.enableReminders() else { return } }
+        if remind { _ = await store.enableReminders() }
         if store.update({ ledger in
             guard let i = ledger.groceries.firstIndex(where: { $0.id == item.id }), ledger.groceries[i].purchasedAt == nil else { throw LedgerError.invalidExpense }
             ledger.groceries[i].name = name.trimmingCharacters(in: .whitespacesAndNewlines)

@@ -18,6 +18,13 @@ final class LedgerStore {
     /// Claude’s or ChatGPT’s page is open inside the app, and has to stay open to finish.
     var aiBrowserOpen = false
     @ObservationIgnored var cloudSyncTask: Task<Void, Never>?
+    @ObservationIgnored private var reminderRefresh: Task<Void, Never>?
+    /// What iOS allows, or nil until it has been asked.
+    private(set) var notificationPermission: UNAuthorizationStatus?
+    /// A reminder is set that iOS won't show, for example one added by Claude or ChatGPT.
+    var remindersAreSilent: Bool {
+        (notificationPermission == .notDetermined || notificationPermission == .denied) && !ledger.plannedReminders().isEmpty
+    }
     @ObservationIgnored var cloudSyncInProgress = false
     @ObservationIgnored var cloudSyncWaiters: [CheckedContinuation<Void, Never>] = []
     private var bankPreferenceSuffix: String { accountScope.map { "." + $0 } ?? "" }
@@ -296,10 +303,20 @@ final class LedgerStore {
         }
     }
     func attachmentURL(_ name: String) -> URL { root.appending(path: "Attachments").appending(path: (name as NSString).lastPathComponent) }
+    /// Refreshes run one at a time. Overlapping ones could put back reminders that a newer change had just removed.
     func refreshReminders() async {
         #if DEBUG
         if ProcessInfo.processInfo.arguments.contains("--ui-testing") && !ProcessInfo.processInfo.arguments.contains("--ai-reminder-test") { return }
         #endif
+        let previous = reminderRefresh
+        let refresh = Task {
+            await previous?.value
+            await scheduleReminders()
+        }
+        reminderRefresh = refresh
+        await refresh.value
+    }
+    private func scheduleReminders() async {
         let trace = TenderTrace.begin(.reminders)
         var outcome = TenderTraceOutcome.success
         defer { trace.end(outcome) }
@@ -307,29 +324,26 @@ final class LedgerStore {
         guard isSignedInAccount else { outcome = .skipped; return }
         let old = await center.pendingNotificationRequests()
         guard isSignedInAccount else { outcome = .skipped; return }
-        center.removePendingNotificationRequests(withIdentifiers: old.map(\.identifier))
-        guard ledger.appPreferences?.remindersEnabled != false else { return }
-        var reminders: [(String, Date, String, String)] = []
-        for bill in ledger.activeRecurring where bill.remind {
-            guard let fire = bill.reminderDate() else { continue }
-            reminders.append((bill.id.uuidString, fire, bill.trialEndsAt == nil ? "Estimated renewal" : "Trial ending soon", bill.name + " · " + (bill.renewalAmountUnknown == true ? "Check renewal price" : Money.format(bill.amount))))
-        }
-        for item in ledger.groceries where item.remind == true && item.purchasedAt == nil {
-            if let date = item.plannedAt {
-                reminders.append(("shopping-" + item.id.uuidString, date.addingTimeInterval(-3600), "Shopping in one hour", "\(item.name)\(item.storeName.map { " at " + $0 } ?? "")"))
-            }
-        }
-        for (id, date, title, body) in reminders.filter({ $0.1 > Date() }).sorted(by: { $0.1 < $1.1 }).prefix(60) {
-            let content = UNMutableNotificationContent(); content.title = title; content.body = body; content.sound = .default
-            let parts = Calendar.current.dateComponents([.year, .month, .day, .hour, .minute], from: date)
+        await checkNotificationPermission()
+        let reminders = ledger.plannedReminders()
+        // Only reminders nobody wants any more are removed. The rest are replaced in place, so
+        // leaving the app halfway through can't lose one.
+        let wanted = Set(reminders.map(\.id) + [PlannedReminder.testID])
+        center.removePendingNotificationRequests(withIdentifiers: old.map(\.identifier).filter { !wanted.contains($0) })
+        for reminder in reminders {
+            let content = UNMutableNotificationContent(); content.title = reminder.title; content.body = reminder.body; content.sound = .default
+            let parts = Calendar.current.dateComponents([.year, .month, .day, .hour, .minute], from: reminder.date)
             // Signing out may happen while these are being added.
             guard isSignedInAccount else { outcome = .skipped; return }
             do {
-                try await center.add(UNNotificationRequest(identifier: id, content: content, trigger: UNCalendarNotificationTrigger(dateMatching: parts, repeats: false)))
-                guard isSignedInAccount else { center.removePendingNotificationRequests(withIdentifiers: [id]); outcome = .skipped; return }
+                try await center.add(UNNotificationRequest(identifier: reminder.id, content: content, trigger: UNCalendarNotificationTrigger(dateMatching: parts, repeats: false)))
+                guard isSignedInAccount else { center.removePendingNotificationRequests(withIdentifiers: [reminder.id]); outcome = .skipped; return }
             }
             catch { outcome = .failed; self.error = "A reminder could not be scheduled. Check notification access in Settings." }
         }
+    }
+    func checkNotificationPermission() async {
+        notificationPermission = await UNUserNotificationCenter.current().notificationSettings().authorizationStatus
     }
     func markBankImportPending(_ pending: Bool) {
         _ = update { ledger in
@@ -513,7 +527,7 @@ final class LedgerStore {
         #endif
         do {
             let granted = try await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge])
-            if !granted { error = "Notifications are off. Enable \(AppName.text) in iPhone Settings → Notifications." }
+            await refreshReminders()
             return granted
         } catch { self.error = "Notification permission couldn’t be requested."; return false }
     }

@@ -14,18 +14,18 @@ struct ExpenseListRow: View {
     var showsIcon = true
     private var category: BudgetCategory? { store.ledger.categories.first { $0.id == expense.categoryID } }
     var body: some View {
-        HStack(alignment: .top, spacing: 12) {
+        HStack(alignment: .top, spacing: Gap.item) {
             if showsIcon { MerchantBadge(name: expense.merchant, logoURL: store.merchantLogoURL(for: expense.merchant)) }
-            VStack(alignment: .leading, spacing: 5) {
+            VStack(alignment: .leading, spacing: Gap.line) {
                 HStack(spacing: 5) { Text(expense.merchant).font(.subheadline.weight(.semibold)); AssistantBadge(origin: expense.assistantOrigin, edited: expense.assistantLastEdit) }
                 Text("\(category?.name ?? "Unknown") · \(expense.date.formatted(.dateTime.month(.abbreviated).day()))").font(.caption).foregroundStyle(Ink.muted)
             }
             Spacer(minLength: 6)
-            VStack(alignment: .trailing, spacing: 5) {
+            VStack(alignment: .trailing, spacing: Gap.line) {
                 Text("−\(Money.format(expense.amount))").font(.subheadline.weight(.semibold)).monospacedDigit().fixedSize()
                 if expense.attachment != nil { Image(systemName: "paperclip").font(.caption).accessibilityLabel("Bill attached") }
             }
-        }.padding(.vertical, 6).frame(minHeight: 44).contentShape(Rectangle())
+        }.padding(.vertical, Gap.row).frame(minHeight: 44).contentShape(Rectangle())
     }
 }
 

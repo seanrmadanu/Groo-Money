@@ -6,9 +6,9 @@ struct ProfileIdentityHeader: View {
     @Environment(LedgerStore.self) private var store
     @Environment(AccountAuth.self) private var auth
     var body: some View {
-        HStack(spacing: 16) {
+        HStack(spacing: Gap.card) {
             ProfileAvatar(size: 64).allowsHitTesting(false).accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: Gap.line) {
                 Text(store.ledger.profileName ?? auth.profile?.displayName ?? "Your profile")
                     .font(.title3.weight(.semibold)).foregroundStyle(Ink.heading)
                     .lineLimit(2).accessibilityIdentifier("profile-display-name")
@@ -25,7 +25,7 @@ struct ProfileIdentityHeader: View {
                 }
             }
             Spacer(minLength: 0)
-        }.padding(16).frame(maxWidth: .infinity, alignment: .leading)
+        }.padding(Gap.card).frame(maxWidth: .infinity, alignment: .leading)
             .clipShape(RoundedRectangle(cornerRadius: 24))
             .accessibilityElement(children: .contain).accessibilityIdentifier("profile-identity-frame")
     }

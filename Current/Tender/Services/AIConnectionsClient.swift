@@ -161,14 +161,20 @@ enum AIConnectionsFixture {
         try ledger.record(expense, deductFromBalance: false)
         snapshot.ledger = ledger; snapshot.revision += 1
     }
+    private static let reminderItem = UUID()
+    static func pendingReminders() async -> Int {
+        await UNUserNotificationCenter.current().pendingNotificationRequests().filter { $0.identifier == "shopping-" + reminderItem.uuidString }.count
+    }
     static func seedReminderConflict(store: LedgerStore) async throws {
         let center = UNUserNotificationCenter.current()
         guard try await center.requestAuthorization(options: [.alert, .sound]) else { throw BankError.message("Allow simulator test notifications.") }
-        let content = UNMutableNotificationContent(); content.title = "Synthetic reminder"
-        try await center.add(UNNotificationRequest(identifier: "ai-conflict-fixture", content: content, trigger: UNTimeIntervalNotificationTrigger(timeInterval: 3600, repeats: false)))
-        var remote = store.ledger; remote.appPreferences = AppPreferences(remindersEnabled: false)
-        _ = store.update { $0.appPreferences = AppPreferences(remindersEnabled: true) }
+        // A saved item, because the app clears any reminder that its ledger doesn't ask for.
+        var item = GroceryItem(name: "Synthetic reminder")
+        item.id = reminderItem; item.plannedAt = Date().addingTimeInterval(86_400); item.remind = true
+        var remote = store.ledger; remote.groceries.append(item); remote.appPreferences = AppPreferences(remindersEnabled: false)
+        guard store.update({ $0.groceries.append(item); $0.appPreferences = AppPreferences(remindersEnabled: true) }) else { return }
         snapshot.ledger = remote; snapshot.revision += 1
+        await store.refreshReminders()
         await store.synchronizeCloud()
     }
     static func addAppChanges() throws {

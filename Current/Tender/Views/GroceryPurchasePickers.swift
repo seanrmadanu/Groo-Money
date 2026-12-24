@@ -27,7 +27,7 @@ struct GroceryTransactionPicker: View {
                             dismiss()
                         }
                     } label: {
-                        VStack(alignment: .leading, spacing: 4) {
+                        VStack(alignment: .leading, spacing: Gap.line) {
                             BankActivityRow(transaction: transaction)
                             if let account = accountNames[transaction.accountKey] {
                                 Text(account).font(.caption).foregroundStyle(Ink.muted)
@@ -69,7 +69,7 @@ struct TransactionGroceryPicker: View {
                         }) { Task { await store.refreshReminders() } }
                     } label: {
                         HStack {
-                            VStack(alignment: .leading, spacing: 4) {
+                            VStack(alignment: .leading, spacing: Gap.line) {
                                 Text(item.name).font(.headline)
                                 Text(item.plannedAt?.formatted(date: .abbreviated, time: .omitted) ?? "No planned date")
                                     .font(.caption).foregroundStyle(Ink.muted)

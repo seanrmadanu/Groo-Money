@@ -22,6 +22,29 @@ enum Ink {
     static let danger = Color(light: 0xA63D38, dark: 0xE8A097, duskLight: 0xBF2440, duskDark: 0xFF9DA5)
     static let warning = Color(light: 0x865021, dark: 0xDDB78C, duskLight: 0xAE3A1C, duskDark: 0xFFB08F)
 }
+/// The app's spacing. Use these instead of new numbers, so screens line up with each other.
+enum Gap {
+    /// Between lines of text that belong together.
+    static let line: CGFloat = 4
+    /// Between small controls that sit side by side.
+    static let small: CGFloat = 8
+    /// Between an icon and its text, and between the parts of a card.
+    static let item: CGFloat = 12
+    /// Inside a card, and from the screen's edge to its content.
+    static let card: CGFloat = 16
+    /// Between cards.
+    static let section: CGFloat = 20
+    /// Above and below a row in a list.
+    static let row: CGFloat = 6
+}
+/// The app's corner sizes. Pictures of cards and capsules keep their own.
+enum Round {
+    static let card: CGFloat = 20
+    /// Buttons and text fields.
+    static let control: CGFloat = 16
+    /// Boxes and icon tiles inside a card.
+    static let inner: CGFloat = 14
+}
 struct Engraving: View {
     var light = false
 
@@ -114,8 +137,8 @@ struct PaperScreen<Content: View>: View {
     }
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 20) { content }
-                .padding(.horizontal, 16).padding(.top, 16).padding(.bottom, dockHeight + 28)
+            VStack(alignment: .leading, spacing: Gap.section) { content }
+                .padding(.horizontal, Gap.card).padding(.top, Gap.card).padding(.bottom, dockHeight + 28)
                 .frame(maxWidth: 700).frame(maxWidth: .infinity)
         }.scrollIndicators(.hidden).scrollDismissesKeyboard(.interactively)
             .background { if usesStandardHeader { PaperBackground() } }
@@ -129,20 +152,20 @@ struct SectionHeading: View {
     var title: String
     var subtitle: String? = nil
     var body: some View {
-        VStack(alignment: .leading, spacing: 5) {
+        VStack(alignment: .leading, spacing: Gap.line) {
             Text(title).font(.title3.weight(.semibold)).foregroundStyle(Ink.heading)
             if let subtitle { Text(subtitle).font(.subheadline).foregroundStyle(Ink.muted) }
         }.accessibilityElement(children: .combine).accessibilityAddTraits(.isHeader)
     }
 }
 struct PaperCard<Content: View>: View {
-    var spacing: CGFloat = 14
+    var spacing: CGFloat = Gap.item
     @ViewBuilder var content: Content
     var body: some View {
-        VStack(alignment: .leading, spacing: spacing) { content }.padding(16)
+        VStack(alignment: .leading, spacing: spacing) { content }.padding(Gap.card)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Ink.card, in: RoundedRectangle(cornerRadius: 20))
-            .overlay { RoundedRectangle(cornerRadius: 20).strokeBorder(Ink.rule, lineWidth: 1).allowsHitTesting(false) }
+            .background(Ink.card, in: RoundedRectangle(cornerRadius: Round.card))
+            .overlay { RoundedRectangle(cornerRadius: Round.card).strokeBorder(Ink.rule, lineWidth: 1).allowsHitTesting(false) }
     }
 }
 
@@ -220,7 +243,7 @@ struct PrimaryButton: ButtonStyle {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.isEnabled) private var enabled
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label.font(.headline).frame(maxWidth: .infinity).padding(.vertical, 16).background(Ink.action.opacity(configuration.isPressed ? 0.8 : 1), in: RoundedRectangle(cornerRadius: 18)).foregroundStyle(Ink.onAction)
+        configuration.label.font(.headline).frame(maxWidth: .infinity).padding(.vertical, Gap.card).background(Ink.action.opacity(configuration.isPressed ? 0.8 : 1), in: RoundedRectangle(cornerRadius: Round.control)).foregroundStyle(Ink.onAction)
             .opacity(enabled ? 1 : 0.45)
             .scaleEffect(configuration.isPressed && !reduceMotion ? 0.975 : 1)
             .animation(reduceMotion ? nil : .spring(response: 0.25, dampingFraction: 0.8), value: configuration.isPressed)
@@ -229,8 +252,8 @@ struct PrimaryButton: ButtonStyle {
 struct SecondaryButton: ButtonStyle {
     @Environment(\.isEnabled) private var enabled
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label.font(.headline).frame(maxWidth: .infinity).padding(.vertical, 16)
-            .background(Ink.periodControl.opacity(configuration.isPressed ? 0.7 : 1), in: RoundedRectangle(cornerRadius: 18))
+        configuration.label.font(.headline).frame(maxWidth: .infinity).padding(.vertical, Gap.card)
+            .background(Ink.periodControl.opacity(configuration.isPressed ? 0.7 : 1), in: RoundedRectangle(cornerRadius: Round.control))
             .foregroundStyle(Ink.heading).opacity(enabled ? 1 : 0.45)
     }
 }
@@ -239,7 +262,7 @@ struct CategoryIcon: View {
     var isDecorative = true
     /// Envelopes get their own green. Other icons use a quiet tile.
     var tinted = false
-    var body: some View { Image(systemName: symbol).font(.system(size: 20, weight: .medium)).foregroundStyle(tinted ? Color(fixed: 0x0F1D16) : Ink.accent).frame(width: 44, height: 44).background(tinted ? CategoryTile.color(symbol) : Ink.periodControl, in: RoundedRectangle(cornerRadius: 14)).accessibilityHidden(isDecorative) }
+    var body: some View { Image(systemName: symbol).font(.system(size: 20, weight: .medium)).foregroundStyle(tinted ? Color(fixed: 0x0F1D16) : Ink.accent).frame(width: 44, height: 44).background(tinted ? CategoryTile.color(symbol) : Ink.periodControl, in: RoundedRectangle(cornerRadius: Round.inner)).accessibilityHidden(isDecorative) }
 }
 struct AmountRow: View {
     var label: String
@@ -248,7 +271,7 @@ struct AmountRow: View {
     var body: some View {
         ViewThatFits(in: .horizontal) {
             HStack(alignment: .firstTextBaseline) { Text(label).foregroundStyle(Ink.muted); Spacer(minLength: 16); value.fixedSize() }
-            VStack(alignment: .leading, spacing: 6) { Text(label).foregroundStyle(Ink.muted); value }
+            VStack(alignment: .leading, spacing: Gap.line) { Text(label).foregroundStyle(Ink.muted); value }
         }.font(.subheadline).accessibilityElement(children: .combine)
     }
     private var value: some View { MoneyText(amount: amount).fontWeight(.semibold).foregroundStyle(amount < 0 || warning ? Ink.warning : Ink.green) }
@@ -446,7 +469,7 @@ struct BottomAdd: ViewModifier {
                     }
                 }
                     .buttonStyle(FloatingActionButtonStyle())
-                    .padding(.horizontal, 18).padding(.vertical, 8)
+                    .padding(.horizontal, Gap.card).padding(.vertical, Gap.small)
                     .padding(.bottom, dockHeight)
                     .accessibilityIdentifier(identifier ?? title)
                     .accessibilityLabel(title)

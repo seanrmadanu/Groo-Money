@@ -41,7 +41,7 @@ struct BudgetView: View {
             PaperCard {
                 HStack {
                     let paid = fixedExpenses.filter { store.ledger.fixedOutstanding($0, at: month) == 0 }.count
-                    VStack(alignment: .leading, spacing: 2) {
+                    VStack(alignment: .leading, spacing: Gap.line) {
                         Text("Fixed expenses").font(.headline)
                         Text("\(paid) of \(fixedExpenses.count) paid").font(.subheadline).foregroundStyle(Ink.muted)
                     }
@@ -127,9 +127,9 @@ struct BudgetView: View {
             }
             .safeAreaInset(edge: .bottom) {
                 if selecting {
-                    VStack(alignment: .leading, spacing: 10) {
+                    VStack(alignment: .leading, spacing: Gap.item) {
                         Text("\(selected.count) selected").font(.subheadline).foregroundStyle(Ink.muted)
-                        HStack(spacing: 18) {
+                        HStack(spacing: Gap.item) {
                             Button {
                                 editing = store.ledger.categories.first { selected.contains($0.id) }
                             } label: {
@@ -139,9 +139,9 @@ struct BudgetView: View {
                                 Label("Delete", systemImage: "trash").lineLimit(1).frame(maxWidth: .infinity, minHeight: 44)
                             }.buttonStyle(.bordered).tint(Ink.danger).disabled(selected.isEmpty)
                         }
-                    }.padding(16)
-                        .background(Ink.card, in: RoundedRectangle(cornerRadius: 28))
-                        .overlay(RoundedRectangle(cornerRadius: 28).stroke(Ink.line, lineWidth: 1))
+                    }.padding(Gap.card)
+                        .background(Ink.card, in: RoundedRectangle(cornerRadius: Round.card))
+                        .overlay(RoundedRectangle(cornerRadius: Round.card).stroke(Ink.line, lineWidth: 1))
                         .padding(.horizontal).padding(.bottom, 8)
                 }
             }
@@ -155,7 +155,7 @@ struct BudgetView: View {
     private func fixedExpenseRow(_ fixed: FixedExpense, month: Date, canPay: Bool) -> some View {
         let paid = store.ledger.fixedOutstanding(fixed, at: month) == 0
         let account = store.ledger.activeAccounts.first { $0.id == fixed.paymentAccountID }
-        return HStack(spacing: 8) {
+        return HStack(spacing: Gap.item) {
             if managingFixed {
                 Button {
                     if !selectedFixed.insert(fixed.id).inserted { selectedFixed.remove(fixed.id) }
@@ -167,13 +167,13 @@ struct BudgetView: View {
                     .accessibilityAddTraits(selectedFixed.contains(fixed.id) ? .isSelected : [])
             }
             Button { editingFixed = fixed } label: {
-                HStack(spacing: 8) {
+                HStack(spacing: Gap.item) {
                     if !managingFixed {
                         Image(systemName: paid ? "checkmark.circle" : "circle").font(.title3)
-                            .foregroundStyle(paid ? Ink.accent : Ink.muted).frame(width: 34, alignment: .leading)
+                            .foregroundStyle(paid ? Ink.accent : Ink.muted).frame(width: 30, alignment: .leading)
                             .accessibilityHidden(true)
                     }
-                    VStack(alignment: .leading, spacing: 4) {
+                    VStack(alignment: .leading, spacing: Gap.line) {
                         HStack { Text(fixed.name); AssistantBadge(origin: fixed.assistantOrigin, edited: fixed.assistantLastEdit) }
                         if let account { Text("Pay using \(account.name)").font(.caption).foregroundStyle(Ink.muted) }
                         let recorded = store.ledger.fixedPaid(fixed, at: month)
@@ -189,7 +189,7 @@ struct BudgetView: View {
                     Image(systemName: "chevron.right").font(.caption).foregroundStyle(Ink.muted)
                 }.frame(minHeight: 44).contentShape(Rectangle())
             }.buttonStyle(.plain)
-        }.padding(.vertical, 4)
+        }.padding(.vertical, Gap.row)
     }
 
     private func selectMonth(_ date: Date, currentMonth: Date) {
@@ -208,15 +208,15 @@ struct BudgetView: View {
     }
 
     private func statistic(_ title: String, _ amount: Int64, symbol: String? = nil) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
+        VStack(alignment: .leading, spacing: Gap.line) {
             HStack(spacing: 4) {
                 Text(title)
                 if let symbol { Image(systemName: symbol).font(.caption2).accessibilityHidden(true) }
             }.font(.caption.weight(.medium)).foregroundStyle(Tone.soft)
             Text(Money.format(amount)).font(.callout.weight(.semibold)).monospacedDigit().foregroundStyle(Tone.ink)
-        }.lineLimit(1).minimumScaleFactor(0.6).padding(.horizontal, 10).padding(.vertical, 9)
+        }.lineLimit(1).minimumScaleFactor(0.6).padding(.horizontal, Gap.item).padding(.vertical, Gap.small)
             .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
-            .background(Tone.inset, in: RoundedRectangle(cornerRadius: 16)).contentShape(Rectangle())
+            .background(Tone.inset, in: RoundedRectangle(cornerRadius: Round.inner)).contentShape(Rectangle())
     }
 
     private func allocationDetails(_ plan: MonthlyBudgetPlan, assigned: Int64, spending: SpendingSummary, interval: DateInterval, fundingLimit: Int64?) -> some View {
@@ -224,11 +224,11 @@ struct BudgetView: View {
         let remaining = plan.total - spending.envelopeTotal
         let ratio = plan.total > 0 ? Double(spending.envelopeTotal) / Double(plan.total) : 0
         let largeText = textSize.isAccessibilitySize
-        let top = largeText ? AnyLayout(VStackLayout(alignment: .leading, spacing: 14)) : AnyLayout(HStackLayout(spacing: 12))
+        let top = largeText ? AnyLayout(VStackLayout(alignment: .leading, spacing: Gap.item)) : AnyLayout(HStackLayout(spacing: Gap.item))
         let stats = largeText ? AnyLayout(VStackLayout(spacing: 8)) : AnyLayout(HStackLayout(spacing: 8))
-        return VStack(alignment: .leading, spacing: 14) {
+        return VStack(alignment: .leading, spacing: Gap.item) {
             top {
-                VStack(alignment: .leading, spacing: 3) {
+                VStack(alignment: .leading, spacing: Gap.line) {
                     Text(Calendar.current.isDate(interval.start, equalTo: Date(), toGranularity: .month) ? "Spent this month" : "Spent in envelopes")
                         .font(.subheadline.weight(.medium)).foregroundStyle(Tone.soft)
                     MoneyText(amount: spending.envelopeTotal).font(.largeTitle.bold()).tracking(-0.8).lineLimit(1).minimumScaleFactor(0.5)
@@ -260,13 +260,13 @@ struct BudgetView: View {
                 NavigationLink {
                     CategoryReviewView(scope: .unassigned, interval: interval)
                 } label: {
-                    HStack(spacing: 10) {
+                    HStack(spacing: Gap.small) {
                         Image(systemName: "exclamationmark.triangle").accessibilityHidden(true)
                         Text("\(Money.format(spending.unassigned)) needs an envelope").monospacedDigit()
                         Spacer(minLength: 8)
                         Image(systemName: "chevron.right").font(.caption.weight(.semibold)).accessibilityHidden(true)
-                    }.font(.subheadline.weight(.semibold)).padding(.horizontal, 14).padding(.vertical, 8).frame(minHeight: 44)
-                        .background(Tone.inset, in: RoundedRectangle(cornerRadius: 14)).contentShape(Rectangle())
+                    }.font(.subheadline.weight(.semibold)).padding(.horizontal, Gap.item).padding(.vertical, Gap.small).frame(minHeight: 44)
+                        .background(Tone.inset, in: RoundedRectangle(cornerRadius: Round.inner)).contentShape(Rectangle())
                 }.buttonStyle(.plain)
             }
             if showingFunding || selecting {
@@ -276,7 +276,7 @@ struct BudgetView: View {
             if let fundingLimit, plan.total > fundingLimit || assigned > fundingLimit {
                 Label("Your saved plan exceeds the funds currently available. Edit allocations to bring it within the available balance.", systemImage: "exclamationmark.triangle").font(.footnote)
             }
-        }.foregroundStyle(Tone.ink).padding(16).frame(maxWidth: .infinity, alignment: .leading).toneCard(Tone.budget)
+        }.foregroundStyle(Tone.ink).padding(Gap.card).frame(maxWidth: .infinity, alignment: .leading).toneCard(Tone.budget)
     }
 
     private func categoryCard(_ category: BudgetCategory, plan: MonthlyBudgetPlan, spent: Int64) -> some View {
@@ -588,15 +588,6 @@ struct ShoppingView: View {
             .pullToRefresh(.planning)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } }
-                ToolbarItemGroup(placement: .keyboard) {
-                    Spacer()
-                    Button { focusedInput = nil } label: {
-                        Image(systemName: "keyboard.chevron.compact.down")
-                            .frame(minWidth: 44, minHeight: 44)
-                    }
-                    .accessibilityLabel("Hide keyboard")
-                    .accessibilityIdentifier("shopping-hide-keyboard")
-                }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {
                         focusedInput = nil
@@ -607,9 +598,26 @@ struct ShoppingView: View {
                     .contextMenu { Button("Choose label photo", systemImage: "photo") { focusedInput = nil; choosingPhoto = true } }
                 }
             }
+            // Not a keyboard toolbar: that is an invisible strip across the screen, and it blocked taps on Add to Cart.
+            .safeAreaInset(edge: .bottom, alignment: .trailing, spacing: 0) {
+                if focusedInput != nil {
+                    Button { focusedInput = nil } label: {
+                        Image(systemName: "keyboard.chevron.compact.down")
+                            .frame(width: 48, height: 44)
+                            .background(.regularMaterial, in: Capsule())
+                            .contentShape(Capsule())
+                    }
+                    .buttonStyle(.plain).foregroundStyle(Ink.heading)
+                    .padding(.trailing, 16).padding(.vertical, 6)
+                    .accessibilityLabel("Hide keyboard")
+                    .accessibilityIdentifier("shopping-hide-keyboard")
+                }
+            }
             .onChange(of: itemName) { _, _ in savedCartID = nil }
             .onChange(of: amount) { _, _ in savedCartID = nil }
             .onChange(of: quantity) { _, _ in savedCartID = nil }
+            // Otherwise the number keyboard comes back after the menu, over the budget check and Add to Cart.
+            .onChange(of: categoryID) { _, _ in focusedInput = nil }
             .photosPicker(isPresented: $choosingPhoto, selection: $photo, matching: .images)
             .onChange(of: photo) { _, item in Task {
                 do { if let data = try await item?.loadTransferable(type: Data.self) { await scan(data) } }
