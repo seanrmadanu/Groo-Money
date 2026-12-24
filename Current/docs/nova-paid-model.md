@@ -1,6 +1,6 @@
 # Nova's paid model
 
-Status, 2026-12-23: built, and checked once with the real model on 26 made-up questions: 25 passed, for $0.00446 in total, and the slowest took 2.0 seconds. The one miss was the check being too strict about a capital letter ("Chase"), which the app ignores; the check now ignores it too. With the chat guardrails, 43 of 44 passed for $0.00993. No blocked subject got a chat reply. The server is not deployed and the app does not call it yet.
+Status, 2026-12-23: the server is online at `groo-money-nova.tender-bank-bridge.workers.dev`, with the owner's approval. The app does not call it yet. It was checked once with the real model on 26 made-up questions: 25 passed, for $0.00446 in total, and the slowest took 2.0 seconds. The one miss was the check being too strict about a capital letter ("Chase"), which the app ignores; the check now ignores it too. With the chat guardrails, 43 of 44 passed for $0.00993. After two fixed replies were added, 45 of 46 passed for $0.01033. No blocked subject got a chat reply. The category rule was made clearer after that and still needs a check and a deploy.
 
 ## How a question is answered
 
