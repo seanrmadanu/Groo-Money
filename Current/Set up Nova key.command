@@ -15,7 +15,7 @@ if ! security find-generic-password -a "$USER" -s "$service" >/dev/null 2>&1; th
   fi
 fi
 echo "The key is in your Keychain. To replace it, delete $service in Keychain Access and open this again."
-read -r "?Press Return to try 26 made-up questions. This costs 5 cents at most. "
+read -r "?Press Return to try some made-up questions. This costs 5 cents at most. "
 [[ -d node_modules/@anthropic-ai/sdk ]] || npm ci
 ANTHROPIC_API_KEY="$(security find-generic-password -a "$USER" -s "$service" -w)" node nova-real-check.mjs
 read -r "?Press Return to close."

@@ -5,7 +5,7 @@ import Foundation
 /// The server's copy of this form is `planSchema` in backend/nova-plan.mjs.
 struct NovaPlan: Codable, Equatable {
     enum Topic: String, Codable {
-        case spending, accounts, budget, afford, bills, trials, groceries, prices, receipts, purchases, change
+        case spending, accounts, budget, afford, bills, trials, groceries, prices, receipts, purchases, change, chat, care
         case offTopic = "off_topic", unclear
     }
     enum Show: String, Codable {
@@ -27,6 +27,8 @@ struct NovaPlan: Codable, Equatable {
     var account = ""
     var search = ""
     var amount = ""
+    /// Only for `chat`: the one text the model writes. The server checks it first.
+    var reply = ""
 
     /// Nil means the plan doesn't fit this ledger, so Nova should ask for a clearer question.
     func answer(ledger: Ledger, now: Date = Date(), calendar: Calendar = .current) -> Answer? {
@@ -65,7 +67,12 @@ struct NovaPlan: Codable, Equatable {
         case .change:
             return Answer(text: "I only change things when you say exactly what to change. Try ‘Add two oat milks to groceries’ or ‘I spent $12 at Costco for Groceries’, and I’ll show it to you before saving.")
         case .offTopic:
-            return Answer(text: "I can only help with your own money, bills and shopping in \(AppName.text).")
+            return Answer(text: "I’ll leave that one alone. I can help with your money, bills and shopping, or share a quick fact or a clean joke.")
+        case .chat:
+            let text = reply.trimmingCharacters(in: .whitespacesAndNewlines)
+            return text.isEmpty || text.count > 300 ? nil : Answer(text: text)
+        case .care:
+            return Answer(text: "I’m really sorry you’re going through this. I’m not the right help, but someone is there right now: in the US, call or text 988 at any hour. If you’re in danger, call 911 or your local emergency number.")
         case .unclear: return nil
         }
     }

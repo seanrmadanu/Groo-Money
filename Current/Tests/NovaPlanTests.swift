@@ -24,7 +24,7 @@ final class NovaPlanTests: XCTestCase {
     }
 
     func testDecodesTheServerForm() throws {
-        let json = #"{"topic":"spending","period":"this month","compareTo":"none","show":"by_category","merchant":"","category":"","account":"","search":"","amount":""}"#
+        let json = #"{"topic":"spending","period":"this month","compareTo":"none","show":"by_category","merchant":"","category":"","account":"","search":"","amount":"","reply":""}"#
         XCTAssertEqual(try JSONDecoder().decode(NovaPlan.self, from: Data(json.utf8)), NovaPlan(topic: .spending, period: "this month", show: .byCategory))
         XCTAssertThrowsError(try JSONDecoder().decode(NovaPlan.self, from: Data(json.replacingOccurrences(of: "spending", with: "transfer").utf8)))
     }
@@ -65,6 +65,13 @@ final class NovaPlanTests: XCTestCase {
         }
         XCTAssertNil(try text(NovaPlan(topic: .unclear)))
         XCTAssertNil(try text(NovaPlan(topic: .purchases, category: "Groceries")))
+    }
+    func testChatShowsOnlyAShortReplyAndCareShowsWhereToGetHelp() throws {
+        XCTAssertEqual(try text(NovaPlan(topic: .chat, reply: " Tokyo. ")), "Tokyo.")
+        XCTAssertNil(try text(NovaPlan(topic: .chat)))
+        XCTAssertNil(try text(NovaPlan(topic: .chat, reply: String(repeating: "x", count: 301))))
+        XCTAssertFalse(try XCTUnwrap(text(NovaPlan(topic: .offTopic, reply: "An opinion"))).contains("opinion"))
+        XCTAssertTrue(try XCTUnwrap(text(NovaPlan(topic: .care))).contains("988"))
     }
     func testSimpleTopicsReachTheirSavedAnswers() throws {
         let (ledger, now) = try fixture()

@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { createFirebaseVerifier, AuthError } from './firebase-auth.mjs';
 import { limitsFromEnv } from './nova-budget.mjs';
 import { ask, mostNanos } from './nova-model.mjs';
-import { LIMITS, requestSchema, checkedPlan } from './nova-plan.mjs';
+import { LIMITS, requestSchema, checkedPlan, needsCare, carePlan } from './nova-plan.mjs';
 export { NovaBudget } from './nova-budget.mjs';
 
 const verifyFirebase = createFirebaseVerifier();
@@ -45,6 +45,7 @@ export default {
       const { consent, ...shared } = input.data;
       const now = Date.now();
       if (Math.abs(Date.parse(shared.today) - now) > 2 * 86400000) return unavailable('invalid', 400);
+      if (needsCare(shared.question)) return json({ plan: carePlan() });
       const content = JSON.stringify(shared);
       const network = createHash('sha256').update(request.headers.get('CF-Connecting-IP') ?? 'unknown').digest('hex');
       const hold = await budget(env, 'reserve', { owner, network, limits, now, nanos: mostNanos(content) });

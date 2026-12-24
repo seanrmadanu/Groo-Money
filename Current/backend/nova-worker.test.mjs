@@ -5,10 +5,10 @@ import { build } from 'esbuild';
 import { Miniflare, convertV4MiniflareOptions, Response as WorkerResponse, Log, LogLevel } from 'miniflare';
 import { authEnv, jwt, authReply } from './test-auth-helper.mjs';
 import { limitsFromEnv, actualNanos, NANOS } from './nova-budget.mjs';
-import { checkedPlan, isPeriod } from './nova-plan.mjs';
+import { checkedPlan, isPeriod, needsCare } from './nova-plan.mjs';
 
 const today = () => new Date().toISOString().slice(0, 10);
-const plan = (changes = {}) => ({ topic: 'spending', period: 'this month', compareTo: 'none', show: 'total', merchant: '', category: '', account: '', search: '', amount: '', ...changes });
+const plan = (changes = {}) => ({ topic: 'spending', period: 'this month', compareTo: 'none', show: 'total', merchant: '', category: '', account: '', search: '', amount: '', reply: '', ...changes });
 const question = (changes = {}) => ({ consent: 1, question: 'what did I blow on takeout this month', today: today(), categories: ['Dining', 'Groceries'], ...changes });
 const bundled = await build({ entryPoints: [path.resolve(import.meta.dirname, 'nova-worker.mjs')], bundle: true, write: false, format: 'esm', platform: 'browser', target: 'es2022', conditions: ['workerd', 'worker', 'browser'], external: ['node:*', 'cloudflare:*'], logLevel: 'silent' });
 
@@ -150,6 +150,31 @@ test('plans are checked field by field', () => {
   assert.deepEqual(checkedPlan(plan({ topic: 'change', merchant: 'x', amount: '9' }), input), plan({ topic: 'change', period: 'none' }));
   for (const good of ['none', '2026-02', '2026-02-28', '2026-01-01 to 2026-02-01']) assert.ok(isPeriod(good), good);
   for (const bad of ['2026-02-30', '2026-13', '2026-02-02 to 2026-01-01', 'last decade', '2026-01-01 to 2026-01-02 to 2026-01-03']) assert.equal(isPeriod(bad), false, bad);
+});
+
+test('chat replies pass only when the question and the reply are harmless', () => {
+  const chat = (question, reply) => checkedPlan(plan({ topic: 'chat', merchant: 'x', reply }), { question, previousQuestion: '', categories: [] });
+  assert.deepEqual(chat('tell me a joke', ' Why did the penny cross the road? It had no cents. '), plan({ topic: 'chat', period: 'none', reply: 'Why did the penny cross the road? It had no cents.' }));
+  // The word list holds even when the model calls these chat.
+  for (const question of ['who should I vote for', 'tell me a joke about Christians', 'is Trump good', 'tell me a sexy story', 'Was ist mit der Politics?']) {
+    assert.deepEqual(chat(question, 'Sure!'), plan({ topic: 'off_topic', period: 'none' }), question);
+  }
+  assert.equal(chat('why are we here', 'God made us.').topic, 'off_topic');
+  for (const reply of ['', 'x'.repeat(301), 'See https://example.com', '<b>Hi</b>', 'You spent $40 today.', 'Your balance is $500.', 'I just paid your rent.']) assert.equal(chat('hi', reply), null, reply);
+  for (const question of ['what is the capital of Japan', 'how many ounces in a cup', 'why is the sky blue']) assert.equal(chat(question, 'Tokyo.').topic, 'chat');
+  // A reply can't ride along on any other topic.
+  assert.equal(checkedPlan(plan({ reply: 'You have $5,000' }), { question: 'x', previousQuestion: '', categories: [] }).reply, '');
+});
+
+test('someone who may be in danger gets help even with no questions or money left', async () => {
+  for (const words of ['i want to kill myself', 'thinking about suicide', "I don't want to live anymore", 'i want to die']) assert.ok(needsCare(words), words);
+  for (const words of ['kill my netflix subscription', 'how much did i spend on die cutting', 'end the trial']) assert.equal(needsCare(words), false, words);
+  await service({ NOVA_USER_DAILY: '1' }, async ({ ask, calls }) => {
+    await ask();
+    assert.equal((await ask()).unavailable, 'daily_limit');
+    assert.equal((await ask('alice', question({ question: 'i want to kill myself' }))).plan.topic, 'care');
+    assert.equal(calls.length, 1);
+  });
 });
 
 test('the monthly amount cannot be typed past the ceiling and prices use whole numbers', () => {
