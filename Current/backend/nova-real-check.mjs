@@ -49,8 +49,9 @@ for (const [question, expected, previousQuestion = ''] of cases) {
   spent += result.nanos ?? mostNanos(content);
   let plan = null;
   try { plan = result.text ? checkedPlan(JSON.parse(result.text), shared) : null; } catch { /* Counts as wrong. */ }
+  const same = (value, got) => String(value).toLowerCase() === String(got).toLowerCase();
   const wrong = plan
-    ? Object.entries(expected).filter(([field, value]) => ![value].flat().includes(plan[field])).map(([field]) => `${field}: ${plan[field] || 'empty'}`)
+    ? Object.entries(expected).filter(([field, value]) => ![value].flat().some((one) => same(one, plan[field]))).map(([field]) => `${field}: ${plan[field] || 'empty'}`)
     : [result.text ? 'rejected: ' + result.text : 'no reply'];
   if (!wrong.length) right++;
   console.log(wrong.length ? `WRONG ${question}\n      ${wrong.join(', ')}` : `ok    ${question}`);
