@@ -1,6 +1,6 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
-  // Not deployed. See ../docs/nova-paid-model.md before turning this on.
+  // See ../docs/nova-paid-model.md for the limits and how to turn this off.
   "name": "groo-money-nova",
   "main": "nova-worker.mjs",
   "compatibility_date": "2026-10-01",
@@ -9,7 +9,7 @@
   "preview_urls": false,
   "vars": {
     // Anything except "on" keeps the paid model off.
-    "NOVA_ENABLED": "off",
+    "NOVA_ENABLED": "on",
     // The most all users together can spend in a calendar month (UTC), in dollars.
     "NOVA_MONTHLY_USD": "5",
     "NOVA_USER_DAILY": "20",

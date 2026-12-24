@@ -33,8 +33,8 @@ Each step needs the owner's approval.
 
 1. In a separate Anthropic Console workspace, set the workspace's monthly spend limit to $5 and create an API key that works only there. Use that key for this server and nothing else: each server counts only its own spending, so a second one would get a second $5. Buy a small prepaid balance and leave auto-reload off. When the balance reaches zero, calls stop.
 2. On the Mac, open `Set up Nova key.command`. It saves the key in the Keychain through a hidden prompt, then tries 26 made-up questions on the real model for 5 cents at most. Fix wrong readings before going on. Never put the key in the app, in Git or in a chat.
-3. In `backend`, pass the key to Cloudflare without showing it: `security find-generic-password -a "$USER" -s groo-money-nova-anthropic-key -w | npx wrangler secret put ANTHROPIC_API_KEY -c wrangler.nova.jsonc`.
-4. Set `NOVA_ENABLED` to `on`, then `npx wrangler deploy -c wrangler.nova.jsonc`.
+3. Set `NOVA_ENABLED` to `on`, then in `backend` run `npx wrangler deploy -c wrangler.nova.jsonc`. Without a key, the server still answers `off`.
+4. Pass the key to Cloudflare without showing it: `security find-generic-password -a "$USER" -s groo-money-nova-anthropic-key -w | npx wrangler secret put ANTHROPIC_API_KEY -c wrangler.nova.jsonc`. `/health` then says `"ready": true`.
 5. Release an app build that asks for consent, calls the server, and shows how Nova read the question.
 
 ## Turning it off
