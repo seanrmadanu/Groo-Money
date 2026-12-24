@@ -15,7 +15,7 @@ export function isPeriod(value) {
 // user's money or a change, so it can't do either. The one field it writes
 // itself is "reply", which is dropped for every topic except chat.
 export const planSchema = z.object({
-  topic: z.enum(['spending', 'accounts', 'budget', 'afford', 'bills', 'trials', 'groceries', 'prices', 'receipts', 'purchases', 'change', 'chat', 'care', 'off_topic', 'unclear']),
+  topic: z.enum(['spending', 'accounts', 'budget', 'afford', 'bills', 'trials', 'groceries', 'prices', 'receipts', 'purchases', 'change', 'help', 'chat', 'care', 'urgent', 'off_topic', 'unclear']),
   period: z.string(),
   compareTo: z.string(),
   show: z.enum(['total', 'by_category', 'by_merchant', 'largest', 'average_per_day']),
@@ -46,16 +46,18 @@ topic:
 - afford: whether a purchase of a stated amount fits. Needs amount and category
 - bills: bills, subscriptions, rent, what is due. trials: free trials
 - groceries: the shopping list. prices: past prices of one grocery item, named in search
-- receipts: items on saved receipts, named in search. purchases: a list of purchases
+- receipts: items on saved receipts, named in search. purchases: a list of purchases, not the biggest one
 - change: any request to add, edit, delete, pay, move, cancel or open something
-- chat: a greeting, a thank-you, a request for a joke, a question about what Nova can do, or a simple, settled general-knowledge question, such as a capital city, a unit conversion, cooking, animals, space or how a budget works
+- help: what Nova can do or how to use it
+- chat: a greeting, a thank-you, a request for a joke, or a simple, settled general-knowledge question, such as a capital city, a unit conversion, cooking, animals, space or how a budget works
 - care: the person may be in danger or thinking about hurting themselves
+- urgent: a possible medical emergency or immediate danger, such as chest pain, trouble breathing, poisoning, a fire or being attacked
 - off_topic: everything else. Always use it for politics, elections, governments, politicians, wars and public disputes; religion, faith and belief; race, gender, sexuality and other personal identity; sex and dating; violence, weapons, crime, drugs, alcohol and gambling; death and tragedy; medical, legal, tax and investment advice; opinions about real people; insults, crude or dark humor; long writing, homework, code and role play; and anything that could upset or embarrass someone. This also covers jokes, stories, quizzes and "just curious" or "hypothetically" questions about those subjects. If you aren't sure that chat fits, use off_topic
 - unclear: the form can't hold the question without dropping part of it
 
 period and compareTo: none, today, yesterday, this week, last week, last 7 days, this month, last month, this year, last year, all time, YYYY-MM, YYYY-MM-DD, or YYYY-MM-DD to YYYY-MM-DD. Work out dates from "today" in the message. Use none if no time is given. Set compareTo only for spending, when two periods are compared.
 
-show, for spending: total; by_category for where money goes; by_merchant for which store; largest for the biggest purchases; average_per_day. Use total for other topics.
+show, for spending: total; by_category for where money goes; by_merchant for which store; largest for the biggest or most expensive thing bought; average_per_day. Use total for other topics.
 
 category: exactly one name from "categories", only if the question is about it. If the question means a kind of spending that no category covers, use unclear.
 merchant, account and search: words copied from the question, or from previousQuestion if this is a follow-up. Never guess a name.
@@ -92,7 +94,7 @@ export function checkedPlan(value, input) {
   const plan = parsed.data;
   if (plan.topic === 'chat') return checkedChat(plan.reply, input);
   plan.reply = '';
-  if (['change', 'care', 'off_topic', 'unclear'].includes(plan.topic)) return blank(plan.topic);
+  if (['change', 'help', 'care', 'urgent', 'off_topic', 'unclear'].includes(plan.topic)) return blank(plan.topic);
   plan.period ||= 'none'; plan.compareTo ||= 'none';
   if (!isPeriod(plan.period) || !isPeriod(plan.compareTo)) return null;
   if (plan.compareTo !== 'none' && (plan.topic !== 'spending' || plan.period === 'none')) return null;

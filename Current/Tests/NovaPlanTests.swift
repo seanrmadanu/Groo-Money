@@ -72,6 +72,8 @@ final class NovaPlanTests: XCTestCase {
         XCTAssertNil(try text(NovaPlan(topic: .chat, reply: String(repeating: "x", count: 301))))
         XCTAssertFalse(try XCTUnwrap(text(NovaPlan(topic: .offTopic, reply: "An opinion"))).contains("opinion"))
         XCTAssertTrue(try XCTUnwrap(text(NovaPlan(topic: .care))).contains("988"))
+        XCTAssertTrue(try XCTUnwrap(text(NovaPlan(topic: .urgent))).contains("911"))
+        XCTAssertNotNil(try text(NovaPlan(topic: .help)))
     }
     func testSimpleTopicsReachTheirSavedAnswers() throws {
         let (ledger, now) = try fixture()

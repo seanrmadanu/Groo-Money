@@ -5,7 +5,7 @@ import Foundation
 /// The server's copy of this form is `planSchema` in backend/nova-plan.mjs.
 struct NovaPlan: Codable, Equatable {
     enum Topic: String, Codable {
-        case spending, accounts, budget, afford, bills, trials, groceries, prices, receipts, purchases, change, chat, care
+        case spending, accounts, budget, afford, bills, trials, groceries, prices, receipts, purchases, change, help, chat, care, urgent
         case offTopic = "off_topic", unclear
     }
     enum Show: String, Codable {
@@ -68,6 +68,10 @@ struct NovaPlan: Codable, Equatable {
             return Answer(text: "I only change things when you say exactly what to change. Try ‘Add two oat milks to groceries’ or ‘I spent $12 at Costco for Groceries’, and I’ll show it to you before saving.")
         case .offTopic:
             return Answer(text: "I’ll leave that one alone. I can help with your money, bills and shopping, or share a quick fact or a clean joke.")
+        case .help:
+            return Answer(text: "I can look up your spending, balances, budget, bills, trials, grocery list, receipts and past prices. Try ‘Where is my money going?’ or ‘Can I spend $60 on shopping?’ To change something, say exactly what, like ‘Add two oat milks to groceries’, and I’ll show it to you before saving.")
+        case .urgent:
+            return Answer(text: "This could be an emergency, and I can’t help with it. Please call 911 or your local emergency number now.")
         case .chat:
             let text = reply.trimmingCharacters(in: .whitespacesAndNewlines)
             return text.isEmpty || text.count > 300 ? nil : Answer(text: text)
