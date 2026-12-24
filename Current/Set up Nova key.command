@@ -1,6 +1,6 @@
 #!/bin/zsh
 # Saves Nova's Anthropic key in this Mac's Keychain, then tries made-up questions.
-# Nothing goes online, and the key is never shown or written to a file.
+# The key and the made-up questions go only to Anthropic. The key is never shown or written to a file.
 set -u
 cd "${0:A:h}/backend"
 export PATH="/Users/sean/.nvm/versions/node/v22.22.1/bin:/usr/local/bin:/opt/homebrew/bin:$PATH"
